@@ -42,6 +42,7 @@ var releaseRules = map[string]set.Set{
 		modulerules.PackageYAMLRuleName,
 		modulerules.HasChangelogRuleName,
 		modulerules.ChangelogValidRuleName,
+		modulerules.ReleaseImageRuleName,
 	),
 }
 

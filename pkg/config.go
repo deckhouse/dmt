@@ -297,6 +297,7 @@ type ModuleLinterRules struct {
 	HelmignoreCoverageRule       RuleConfig
 	HasChangelogRule             RuleConfig
 	ChangelogValidRule           RuleConfig
+	ReleaseImageRule             RuleConfig
 }
 type OSSRuleSettings struct {
 	Disable bool

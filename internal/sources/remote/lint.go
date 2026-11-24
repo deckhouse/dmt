@@ -35,6 +35,7 @@ import (
 
 	"github.com/deckhouse/dmt/internal/manager"
 	"github.com/deckhouse/dmt/internal/modules"
+	"github.com/deckhouse/dmt/pkg"
 	"github.com/deckhouse/dmt/pkg/config"
 	"github.com/deckhouse/dmt/pkg/errors"
 	"github.com/deckhouse/dmt/pkg/scopes"
@@ -139,6 +140,16 @@ func (s *Source) target(
 		return nil, fmt.Errorf("failed to get %s image: %w", scope, err)
 	}
 
+	manifest, err := image.Manifest()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read %s image manifest: %w", scope, err)
+	}
+
+	configFile, err := image.ConfigFile()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read %s image config: %w", scope, err)
+	}
+
 	dir, err := extractImage(ctx, image)
 	if err != nil {
 		return nil, fmt.Errorf("failed to extract %s image: %w", scope, err)
@@ -146,8 +157,14 @@ func (s *Source) target(
 
 	s.dirs = append(s.dirs, dir)
 
+	meta := &pkg.Image{
+		Tag:         s.tag,
+		Annotations: manifest.Annotations,
+		Labels:      configFile.Config.Labels,
+	}
+
 	return &manager.Target{
-		Module: modules.NewRemoteModule(dir, s.moduleName, scope.Settings(cfg)),
+		Module: modules.NewRemoteModule(dir, s.moduleName, scope.Settings(cfg)).WithImage(meta),
 		Scope:  scope,
 		// Both images are the same module, so the summary counts one.
 		ModuleID: s.moduleName,

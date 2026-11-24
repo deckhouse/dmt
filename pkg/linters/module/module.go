@@ -82,6 +82,7 @@ func (l *Module) rules() []pkg.Rule {
 		rules.NewHelmignoreCoverageRule(m, level(cfg.Rules.HelmignoreCoverageRule)),
 		rules.NewHasChangelogRule(m, level(cfg.Rules.HasChangelogRule)),
 		rules.NewChangelogValidRule(m, level(cfg.Rules.ChangelogValidRule)),
+		rules.NewReleaseImageRule(m, level(cfg.Rules.ReleaseImageRule)),
 	}
 }
 

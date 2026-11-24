@@ -51,4 +51,17 @@ type Module interface {
 
 	// GetValues returns the module's composed Helm values
 	GetValues() map[string]any
+
+	// GetImage returns the registry metadata of the image the module was unpacked
+	// from, or nil for a module read from disk.
+	GetImage() *Image
+}
+
+// Image is what the registry says about a published image beyond its files: the tag
+// it was pulled by, its manifest annotations and its config labels. Deckhouse reads
+// some of a release's metadata from here rather than from the files it ships.
+type Image struct {
+	Tag         string
+	Annotations map[string]string
+	Labels      map[string]string
 }

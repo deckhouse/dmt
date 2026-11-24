@@ -151,6 +151,7 @@ type ModuleLinterRules struct {
 	HelmignoreCoverageRule       RuleConfig `mapstructure:"helmignore-coverage"`
 	HasChangelogRule             RuleConfig `mapstructure:"has-changelog"`
 	ChangelogValidRule           RuleConfig `mapstructure:"changelog-valid"`
+	ReleaseImageRule             RuleConfig `mapstructure:"release-image"`
 }
 
 type TemplatesLinterConfig struct {
