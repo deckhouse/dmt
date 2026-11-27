@@ -35,13 +35,15 @@ import (
 // changelog-valid validate the contents of module.yaml, package.yaml and changelog.yaml
 // and stay quiet when the file is absent; has-changelog is the only one that reports an
 // absence at all, and it warns. So this scope checks what the image ships, not what it
-// forgot to ship — an empty release image comes back with a single changelog warning.
+// forgot to ship. has-package-labels is not about files: it checks the config labels
+// of the image, and a missing one is an error.
 var releaseRules = map[string]set.Set{
 	moduleLinter.ID: set.New(
 		modulerules.DefinitionFileRuleName,
 		modulerules.PackageYAMLRuleName,
 		modulerules.HasChangelogRuleName,
 		modulerules.ChangelogValidRuleName,
+		modulerules.HasPackageLabelsRuleName,
 	),
 }
 

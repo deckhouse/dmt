@@ -14,6 +14,7 @@ The Module linter includes the following validation rules:
 |------|-------------|--------------|
 | [**has-changelog**](#has-changelog) | Validates that a non-empty `changelog.yaml` is carried | ✅ Yes |
 | [**changelog-valid**](#changelog-valid) | Validates that `changelog.yaml` parses | ✅ Yes |
+| [**has-package-labels**](#has-package-labels) | Validates the package labels of the release image | ✅ Yes |
 | [**definition-file**](#definition-file) | Validates `module.yaml` structure, accessibility, and update sections | ✅ Yes |
 | [**oss**](#oss) | Validates open-source software attribution in `oss.yaml` | ✅ Yes |
 | [**conversions**](#conversions) | Validates OpenAPI conversion files and documentation | ✅ Yes |
@@ -59,6 +60,30 @@ Validates the `changelog.yaml` a published image ships.
 **Scope:** `release` and `bundle` — both published images carry `changelog.yaml`.
 
 A missing `changelog.yaml` is not this rule's finding: [has-changelog](#has-changelog) owns both presence and emptiness, and this rule stays quiet when the file is absent — the same split [definition-file](#definition-file) and [package-yaml](#package-yaml) follow.
+
+---
+
+### Has-package-labels
+
+Validates the config labels the release image (`<repo>/release:<tag>`) describes itself with.
+
+**Checks:**
+
+- ✅ `io.deckhouse.package.type` is `Module` — the label Deckhouse reads to tell a module from an application; applications are built and verified by d8, not by dmt
+- ✅ `io.deckhouse.package.version` equals the tag the image was pulled by (the value `version.json` carries too)
+
+**Scope:** `release` only. The source tree has no image metadata, so the rule never runs over it.
+
+Both labels go into `werf.yaml`, the version from the same variable `version.json` is written from:
+
+```yaml
+image: release-channel-version
+imageSpec:
+  config:
+    labels:
+      io.deckhouse.package.type: Module
+      io.deckhouse.package.version: '{{ env "MODULES_MODULE_TAG" }}'
+```
 
 ---
 

@@ -151,6 +151,7 @@ type ModuleLinterRules struct {
 	HelmignoreCoverageRule       RuleConfig `mapstructure:"helmignore-coverage"`
 	HasChangelogRule             RuleConfig `mapstructure:"has-changelog"`
 	ChangelogValidRule           RuleConfig `mapstructure:"changelog-valid"`
+	HasPackageLabelsRule         RuleConfig `mapstructure:"has-package-labels"`
 }
 
 type TemplatesLinterConfig struct {

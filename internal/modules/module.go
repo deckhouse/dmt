@@ -64,6 +64,7 @@ type Module struct {
 	objectStore *storage.UnstructuredObjectStore
 	werfFile    string
 	values      map[string]any
+	image       *pkg.Image
 
 	linterConfig *pkg.LintersSettings
 }
@@ -106,6 +107,22 @@ func (m *Module) GetPath() string {
 	}
 
 	return m.path
+}
+
+func (m *Module) GetImage() *pkg.Image {
+	if m == nil {
+		return nil
+	}
+
+	return m.image
+}
+
+// WithImage attaches the registry metadata of the image a remote module was unpacked
+// from, for the rules that check what the files cannot show.
+func (m *Module) WithImage(image *pkg.Image) *Module {
+	m.image = image
+
+	return m
 }
 
 func (m *Module) GetChart() *chart.Chart {
@@ -430,6 +447,7 @@ func mapModuleRules(linterSettings *pkg.LintersSettings, configSettings *config.
 	rules.HelmignoreCoverageRule.SetLevel(globalRules.HelmignoreCoverageRule.Impact, fallbackImpact)
 	rules.HasChangelogRule.SetLevel(globalRules.HasChangelogRule.Impact, fallbackImpact)
 	rules.ChangelogValidRule.SetLevel(globalRules.ChangelogValidRule.Impact, fallbackImpact)
+	rules.HasPackageLabelsRule.SetLevel(globalRules.HasPackageLabelsRule.Impact, fallbackImpact)
 }
 
 // mapTemplatesRules configures Templates linter rules

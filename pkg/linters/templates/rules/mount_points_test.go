@@ -891,3 +891,4 @@ func (m *mockMountPointsModule) GetStorage() map[storage.ResourceIndex]storage.S
 	return m.storage
 }
 func (m *mockMountPointsModule) GetValues() map[string]any { return nil }
+func (m *mockMountPointsModule) GetImage() *pkg.Image      { return nil }

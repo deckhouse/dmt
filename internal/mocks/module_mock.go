@@ -10,6 +10,7 @@ import (
 	mm_time "time"
 
 	"github.com/deckhouse/dmt/internal/storage"
+	mm_pkg "github.com/deckhouse/dmt/pkg"
 	"github.com/gojuno/minimock/v3"
 	"helm.sh/helm/v3/pkg/chart"
 )
@@ -25,6 +26,13 @@ type ModuleMock struct {
 	afterGetChartCounter  uint64
 	beforeGetChartCounter uint64
 	GetChartMock          mModuleMockGetChart
+
+	funcGetImage          func() (ip1 *mm_pkg.Image)
+	funcGetImageOrigin    string
+	inspectFuncGetImage   func()
+	afterGetImageCounter  uint64
+	beforeGetImageCounter uint64
+	GetImageMock          mModuleMockGetImage
 
 	funcGetName          func() (s1 string)
 	funcGetNameOrigin    string
@@ -85,6 +93,8 @@ func NewModuleMock(t minimock.Tester) *ModuleMock {
 	}
 
 	m.GetChartMock = mModuleMockGetChart{mock: m}
+
+	m.GetImageMock = mModuleMockGetImage{mock: m}
 
 	m.GetNameMock = mModuleMockGetName{mock: m}
 
@@ -288,6 +298,192 @@ func (m *ModuleMock) MinimockGetChartInspect() {
 	if !m.GetChartMock.invocationsDone() && afterGetChartCounter > 0 {
 		m.t.Errorf("Expected %d calls to ModuleMock.GetChart at\n%s but found %d calls",
 			mm_atomic.LoadUint64(&m.GetChartMock.expectedInvocations), m.GetChartMock.expectedInvocationsOrigin, afterGetChartCounter)
+	}
+}
+
+type mModuleMockGetImage struct {
+	optional           bool
+	mock               *ModuleMock
+	defaultExpectation *ModuleMockGetImageExpectation
+	expectations       []*ModuleMockGetImageExpectation
+
+	expectedInvocations       uint64
+	expectedInvocationsOrigin string
+}
+
+// ModuleMockGetImageExpectation specifies expectation struct of the Module.GetImage
+type ModuleMockGetImageExpectation struct {
+	mock *ModuleMock
+
+	results      *ModuleMockGetImageResults
+	returnOrigin string
+	Counter      uint64
+}
+
+// ModuleMockGetImageResults contains results of the Module.GetImage
+type ModuleMockGetImageResults struct {
+	ip1 *mm_pkg.Image
+}
+
+// Marks this method to be optional. The default behavior of any method with Return() is '1 or more', meaning
+// the test will fail minimock's automatic final call check if the mocked method was not called at least once.
+// Optional() makes method check to work in '0 or more' mode.
+// It is NOT RECOMMENDED to use this option unless you really need it, as default behaviour helps to
+// catch the problems when the expected method call is totally skipped during test run.
+func (mmGetImage *mModuleMockGetImage) Optional() *mModuleMockGetImage {
+	mmGetImage.optional = true
+	return mmGetImage
+}
+
+// Expect sets up expected params for Module.GetImage
+func (mmGetImage *mModuleMockGetImage) Expect() *mModuleMockGetImage {
+	if mmGetImage.mock.funcGetImage != nil {
+		mmGetImage.mock.t.Fatalf("ModuleMock.GetImage mock is already set by Set")
+	}
+
+	if mmGetImage.defaultExpectation == nil {
+		mmGetImage.defaultExpectation = &ModuleMockGetImageExpectation{}
+	}
+
+	return mmGetImage
+}
+
+// Inspect accepts an inspector function that has same arguments as the Module.GetImage
+func (mmGetImage *mModuleMockGetImage) Inspect(f func()) *mModuleMockGetImage {
+	if mmGetImage.mock.inspectFuncGetImage != nil {
+		mmGetImage.mock.t.Fatalf("Inspect function is already set for ModuleMock.GetImage")
+	}
+
+	mmGetImage.mock.inspectFuncGetImage = f
+
+	return mmGetImage
+}
+
+// Return sets up results that will be returned by Module.GetImage
+func (mmGetImage *mModuleMockGetImage) Return(ip1 *mm_pkg.Image) *ModuleMock {
+	if mmGetImage.mock.funcGetImage != nil {
+		mmGetImage.mock.t.Fatalf("ModuleMock.GetImage mock is already set by Set")
+	}
+
+	if mmGetImage.defaultExpectation == nil {
+		mmGetImage.defaultExpectation = &ModuleMockGetImageExpectation{mock: mmGetImage.mock}
+	}
+	mmGetImage.defaultExpectation.results = &ModuleMockGetImageResults{ip1}
+	mmGetImage.defaultExpectation.returnOrigin = minimock.CallerInfo(1)
+	return mmGetImage.mock
+}
+
+// Set uses given function f to mock the Module.GetImage method
+func (mmGetImage *mModuleMockGetImage) Set(f func() (ip1 *mm_pkg.Image)) *ModuleMock {
+	if mmGetImage.defaultExpectation != nil {
+		mmGetImage.mock.t.Fatalf("Default expectation is already set for the Module.GetImage method")
+	}
+
+	if len(mmGetImage.expectations) > 0 {
+		mmGetImage.mock.t.Fatalf("Some expectations are already set for the Module.GetImage method")
+	}
+
+	mmGetImage.mock.funcGetImage = f
+	mmGetImage.mock.funcGetImageOrigin = minimock.CallerInfo(1)
+	return mmGetImage.mock
+}
+
+// Times sets number of times Module.GetImage should be invoked
+func (mmGetImage *mModuleMockGetImage) Times(n uint64) *mModuleMockGetImage {
+	if n == 0 {
+		mmGetImage.mock.t.Fatalf("Times of ModuleMock.GetImage mock can not be zero")
+	}
+	mm_atomic.StoreUint64(&mmGetImage.expectedInvocations, n)
+	mmGetImage.expectedInvocationsOrigin = minimock.CallerInfo(1)
+	return mmGetImage
+}
+
+func (mmGetImage *mModuleMockGetImage) invocationsDone() bool {
+	if len(mmGetImage.expectations) == 0 && mmGetImage.defaultExpectation == nil && mmGetImage.mock.funcGetImage == nil {
+		return true
+	}
+
+	totalInvocations := mm_atomic.LoadUint64(&mmGetImage.mock.afterGetImageCounter)
+	expectedInvocations := mm_atomic.LoadUint64(&mmGetImage.expectedInvocations)
+
+	return totalInvocations > 0 && (expectedInvocations == 0 || expectedInvocations == totalInvocations)
+}
+
+// GetImage implements mm_pkg.Module
+func (mmGetImage *ModuleMock) GetImage() (ip1 *mm_pkg.Image) {
+	mm_atomic.AddUint64(&mmGetImage.beforeGetImageCounter, 1)
+	defer mm_atomic.AddUint64(&mmGetImage.afterGetImageCounter, 1)
+
+	mmGetImage.t.Helper()
+
+	if mmGetImage.inspectFuncGetImage != nil {
+		mmGetImage.inspectFuncGetImage()
+	}
+
+	if mmGetImage.GetImageMock.defaultExpectation != nil {
+		mm_atomic.AddUint64(&mmGetImage.GetImageMock.defaultExpectation.Counter, 1)
+
+		mm_results := mmGetImage.GetImageMock.defaultExpectation.results
+		if mm_results == nil {
+			mmGetImage.t.Fatal("No results are set for the ModuleMock.GetImage")
+		}
+		return (*mm_results).ip1
+	}
+	if mmGetImage.funcGetImage != nil {
+		return mmGetImage.funcGetImage()
+	}
+	mmGetImage.t.Fatalf("Unexpected call to ModuleMock.GetImage.")
+	return
+}
+
+// GetImageAfterCounter returns a count of finished ModuleMock.GetImage invocations
+func (mmGetImage *ModuleMock) GetImageAfterCounter() uint64 {
+	return mm_atomic.LoadUint64(&mmGetImage.afterGetImageCounter)
+}
+
+// GetImageBeforeCounter returns a count of ModuleMock.GetImage invocations
+func (mmGetImage *ModuleMock) GetImageBeforeCounter() uint64 {
+	return mm_atomic.LoadUint64(&mmGetImage.beforeGetImageCounter)
+}
+
+// MinimockGetImageDone returns true if the count of the GetImage invocations corresponds
+// the number of defined expectations
+func (m *ModuleMock) MinimockGetImageDone() bool {
+	if m.GetImageMock.optional {
+		// Optional methods provide '0 or more' call count restriction.
+		return true
+	}
+
+	for _, e := range m.GetImageMock.expectations {
+		if mm_atomic.LoadUint64(&e.Counter) < 1 {
+			return false
+		}
+	}
+
+	return m.GetImageMock.invocationsDone()
+}
+
+// MinimockGetImageInspect logs each unmet expectation
+func (m *ModuleMock) MinimockGetImageInspect() {
+	for _, e := range m.GetImageMock.expectations {
+		if mm_atomic.LoadUint64(&e.Counter) < 1 {
+			m.t.Error("Expected call to ModuleMock.GetImage")
+		}
+	}
+
+	afterGetImageCounter := mm_atomic.LoadUint64(&m.afterGetImageCounter)
+	// if default expectation was set then invocations count should be greater than zero
+	if m.GetImageMock.defaultExpectation != nil && afterGetImageCounter < 1 {
+		m.t.Errorf("Expected call to ModuleMock.GetImage at\n%s", m.GetImageMock.defaultExpectation.returnOrigin)
+	}
+	// if func was set then invocations count should be greater than zero
+	if m.funcGetImage != nil && afterGetImageCounter < 1 {
+		m.t.Errorf("Expected call to ModuleMock.GetImage at\n%s", m.funcGetImageOrigin)
+	}
+
+	if !m.GetImageMock.invocationsDone() && afterGetImageCounter > 0 {
+		m.t.Errorf("Expected %d calls to ModuleMock.GetImage at\n%s but found %d calls",
+			mm_atomic.LoadUint64(&m.GetImageMock.expectedInvocations), m.GetImageMock.expectedInvocationsOrigin, afterGetImageCounter)
 	}
 }
 
@@ -1599,6 +1795,8 @@ func (m *ModuleMock) MinimockFinish() {
 		if !m.minimockDone() {
 			m.MinimockGetChartInspect()
 
+			m.MinimockGetImageInspect()
+
 			m.MinimockGetNameInspect()
 
 			m.MinimockGetNamespaceInspect()
@@ -1636,6 +1834,7 @@ func (m *ModuleMock) minimockDone() bool {
 	done := true
 	return done &&
 		m.MinimockGetChartDone() &&
+		m.MinimockGetImageDone() &&
 		m.MinimockGetNameDone() &&
 		m.MinimockGetNamespaceDone() &&
 		m.MinimockGetObjectStoreDone() &&
