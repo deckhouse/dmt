@@ -391,6 +391,13 @@ func mapContainerRules(linterSettings *pkg.LintersSettings, configSettings *conf
 		globalConfig.Container.Rules.SysCgroupMountRule.Impact,
 		pkg.Warn.String(),
 	)
+	// host-path reports warnings only while modules migrate to Deckhouse Engine, and still
+	// takes the linter fallback impact: once writes outside /var become errors, the rule
+	// emits them as such and nothing changes here.
+	linterSettings.Container.Rules.HostPathRule.SetLevel(
+		globalConfig.Container.Rules.HostPathRule.Impact,
+		configSettings.Container.Impact,
+	)
 }
 
 // mapImageRules configures Image linter rules
@@ -568,6 +575,7 @@ func mapContainerExclusions(linterSettings *pkg.LintersSettings, configSettings 
 	excludes.SysCgroupMount = configExcludes.SysCgroupMount.Get()
 	excludes.Description = pkg.StringRuleExcludeList(configExcludes.Description)
 	excludes.MountPoints = pkg.StringRuleExcludeList(configExcludes.MountPoints)
+	excludes.HostPath = pkg.DirectoryRuleExcludeList(configExcludes.HostPath)
 	excludes.SecurityPolicyExceptionUnused = pkg.StringRuleExcludeList(configExcludes.SecurityPolicyExceptionUnused)
 }
 

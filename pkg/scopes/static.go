@@ -63,6 +63,7 @@ var staticRules = map[string]set.Set{
 		containerrules.DNSPolicyRuleName,
 		containerrules.EnvVariablesDuplicatesRuleName,
 		containerrules.HostNetworkPortsRuleName,
+		containerrules.HostPathRuleName,
 		containerrules.ImageDigestRuleName,
 		containerrules.ImagePullPolicyRuleName,
 		containerrules.LivenessRuleName,

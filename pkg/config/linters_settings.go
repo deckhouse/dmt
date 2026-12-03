@@ -76,6 +76,9 @@ type ContainerExcludeRules struct {
 	Description StringRuleExcludeList `mapstructure:"description"`
 	MountPoints StringRuleExcludeList `mapstructure:"mount-points"`
 
+	// Host directories, each with everything below it
+	HostPath DirectoryRuleExcludeList `mapstructure:"host-path"`
+
 	// SecurityPolicyException names, in any namespace
 	SecurityPolicyExceptionUnused StringRuleExcludeList `mapstructure:"security-policy-exception-unused"`
 }

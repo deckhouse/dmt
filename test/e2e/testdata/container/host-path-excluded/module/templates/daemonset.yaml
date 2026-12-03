@@ -1,0 +1,40 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-agent
+  namespace: e2e-host-path-excluded
+spec:
+  selector:
+    matchLabels:
+      app: node-agent
+  template:
+    metadata:
+      labels:
+        app: node-agent
+    spec:
+      containers:
+      - name: agent
+        image: test:latest
+        volumeMounts:
+        - name: cache
+          mountPath: /cache
+        - name: state
+          mountPath: /state
+        - name: extra
+          mountPath: /extra
+      volumes:
+      # excluded: below /opt/agent
+      - name: cache
+        hostPath:
+          path: /opt/agent/cache
+          type: DirectoryOrCreate
+      # excluded: /var/lib/agent/ in the config, with a trailing slash
+      - name: state
+        hostPath:
+          path: /var/lib/agent
+          type: DirectoryOrCreate
+      # flagged: a sibling of /opt/agent, not below it
+      - name: extra
+        hostPath:
+          path: /opt/agent-extra
+          type: DirectoryOrCreate

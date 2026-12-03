@@ -1,0 +1,31 @@
+apiVersion: deckhouse.io/v1alpha1
+kind: NodeStaticPodRequest
+metadata:
+  name: e2e-static-agent
+spec:
+  manifest: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: static-agent
+      namespace: e2e-host-path
+    spec:
+      containers:
+      - name: agent
+        image: test:latest
+        volumeMounts:
+        - name: cache
+          mountPath: /cache
+        - name: material
+          mountPath: /material
+      volumes:
+      # flagged: a read-write mount outside /var
+      - name: cache
+        hostPath:
+          path: /opt/static-agent
+          type: DirectoryOrCreate
+      # passes: /etc/kubernetes links into a tmpfs on a Deckhouse Engine node
+      - name: material
+        hostPath:
+          path: /etc/kubernetes/static-agent
+          type: DirectoryOrCreate

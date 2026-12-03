@@ -1,0 +1,6 @@
+linters-settings:
+  container:
+    exclude-rules:
+      host-path:
+        - /opt/agent
+        - /var/lib/agent/

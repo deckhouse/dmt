@@ -1,0 +1,71 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-agent
+  namespace: e2e-host-path
+spec:
+  selector:
+    matchLabels:
+      app: node-agent
+  template:
+    metadata:
+      labels:
+        app: node-agent
+    spec:
+      containers:
+      - name: agent
+        image: test:latest
+        volumeMounts:
+        # flagged: a read-write mount outside /var
+        - name: opt-data
+          mountPath: /opt-data
+        # flagged: kubelet creates the directory outside /var, read-only mount or not
+        - name: pki
+          mountPath: /pki
+          readOnly: true
+        # flagged: written in /var outside /var/lib/deckhouse/e2e-host-path
+        - name: state
+          mountPath: /state
+        # the rest passes
+        - name: data
+          mountPath: /data
+        - name: proc
+          mountPath: /host/proc
+          readOnly: true
+        - name: run
+          mountPath: /run/agent
+        - name: modules
+          mountPath: /lib/modules
+          readOnly: true
+        - name: kubelet
+          mountPath: /var/lib/kubelet
+      volumes:
+      - name: opt-data
+        hostPath:
+          path: /opt/agent
+      - name: pki
+        hostPath:
+          path: /etc/agent/pki
+          type: DirectoryOrCreate
+      - name: state
+        hostPath:
+          path: /var/lib/agent
+          type: DirectoryOrCreate
+      - name: data
+        hostPath:
+          path: /var/lib/deckhouse/e2e-host-path/data
+          type: DirectoryOrCreate
+      - name: proc
+        hostPath:
+          path: /proc
+      - name: run
+        hostPath:
+          path: /run/agent
+          type: DirectoryOrCreate
+      - name: modules
+        hostPath:
+          path: /lib/modules
+      - name: kubelet
+        hostPath:
+          path: /var/lib/kubelet
+          type: Directory

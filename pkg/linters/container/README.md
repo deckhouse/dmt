@@ -13,6 +13,7 @@ Checks containers inside the template spec. This linter protects against the nex
 - Seccomp profile is not properly configured (ensures default seccomp filtering is enabled)
 - container uses port <= 1024
 - Checks for probes defined in containers.
+- hostPath volume writes outside `/var`, which a Deckhouse Engine node does not allow
 ## Overview
 
 The **Container Linter** validates Kubernetes objects and their container specifications to ensure compliance with security best practices, resource management, and operational standards. This linter examines Deployments, DaemonSets, StatefulSets, Pods, Jobs, and CronJobs to enforce consistent configuration across all workloads.
@@ -44,6 +45,7 @@ Proper container configuration is critical for cluster stability, security, and 
 | [no-new-privileges](#no-new-privileges) | Validates containers don't allow privilege escalation | ✅ | enabled |
 | [seccomp-profile](#seccomp-profile) | Validates seccomp profile configuration | ✅ | enabled |
 | [sys-cgroup-mount](#sys-cgroup-mount) | Requires `/sys/fs/cgroup` when a container mounts the host `/sys` | ✅ | enabled |
+| [host-path](#host-path) | Keeps hostPath writes inside `/var` (Deckhouse Engine) and module data under `/var/lib/deckhouse/<module>` | ✅ | enabled (warning) |
 | [pod-security-standards](#pod-security-standards) | Validates workloads in `d8-*`/`kube-*` against Pod Security Standards (restricted) with SecurityPolicyExceptions | ✅ | enabled |
 | [security-policy-exception-description](#security-policy-exception-description) | Requires `metadata.description` on every allowance of a SecurityPolicyException | ✅ | enabled |
 | [security-policy-exception-schema](#security-policy-exception-schema) | Validates SecurityPolicyExceptions against the CRD schema | ✅ | enabled |
@@ -2170,4 +2172,121 @@ linters-settings:
         - kind: DaemonSet
           name: network-agent
           container: agent
+```
+
+### host-path
+
+**Purpose:** Keeps the hostPath volumes of a module usable on Deckhouse Engine nodes (NodeGroups with `systemType: DeckhouseEngine`), and the module's data on the host in one directory.
+
+**Description:**
+
+A Deckhouse Engine node boots from a read-only image, and `/var` is the only filesystem where it keeps written data. A pod that writes to the host anywhere else fails on such a node: a read-write mount gets "read-only file system" on the first write, and a `DirectoryOrCreate` or `FileOrCreate` volume whose path is missing leaves the pod in `ContainerCreating`, because kubelet cannot create the path. Inside `/var`, a module keeps its data under `/var/lib/deckhouse/<module name>`, the name taken from `module.yaml`. The layout below that directory is up to the module.
+
+**What it checks:**
+
+The rule looks at every hostPath volume of the pod that a `Deployment`, `DaemonSet`, `StatefulSet`, `ReplicationController`, `Pod`, `Job` or `CronJob` runs, and of the pod in `spec.manifest` of a `NodeStaticPodRequest`, which is how a module runs a static pod on Deckhouse Engine nodes.
+
+A volume **writes** to the host when a container, an init one included, mounts it without `readOnly: true`, or when its type is `DirectoryOrCreate` or `FileOrCreate`: kubelet creates a missing path even for a read-only mount. Volumes that only read are never reported. A writing volume is reported when its path (normalized: duplicate and trailing slashes removed) lies:
+
+1. outside `/var`: the write fails on a Deckhouse Engine node;
+2. inside `/var`, but outside `/var/lib/deckhouse/<module name>`: the data is not where the module keeps it.
+
+These paths are writable on a Deckhouse Engine node and are never reported. Nothing written there survives a reboot:
+
+| Path | Why |
+|------|-----|
+| `/proc`, `/sys`, `/dev` | Kernel filesystems |
+| `/run`, `/var/run` | tmpfs; `/var/run` links to `/run` |
+| `/etc/kubernetes`, `/etc/containerd` | The node links them into a tmpfs |
+
+These belong to the node's own components (kubelet, containerd and CNI), so they are not module data and need not lie under `/var/lib/deckhouse/<module name>`: `/var/lib/kubelet`, `/var/lib/containerd`, `/var/lib/cni`, `/var/log/pods`, `/var/log/containers`. A module writes there as their client, as a CSI driver registering with kubelet does.
+
+> **Warning:** for now every finding is a warning, so that modules can migrate. Writes outside `/var` become errors later.
+
+**Why it matters:**
+
+A module that writes to the host outside `/var` works on every node bashible configures and breaks only on Deckhouse Engine nodes. In a cluster that has node groups of both kinds, the same DaemonSet runs on both. A path inside `/var/lib/deckhouse/<module name>` works on both, and keeps the data of different modules, and of the host's own packages (`/var/lib/<name>`), apart.
+
+**Examples:**
+
+❌ **Incorrect** - writes outside `/var`:
+
+```yaml
+spec:
+  template:
+    spec:
+      containers:
+        - name: agent
+          image: my-image
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          hostPath:
+            path: /opt/my-agent
+            type: DirectoryOrCreate
+```
+
+✅ **Correct** - keeps the data in the module's directory:
+
+```yaml
+      volumes:
+        - name: data
+          hostPath:
+            path: /var/lib/deckhouse/my-module/agent
+            type: DirectoryOrCreate
+```
+
+❌ **Incorrect** - kubelet creates `/etc/my-agent` when it is missing, although the container only reads it:
+
+```yaml
+      containers:
+        - name: agent
+          image: my-image
+          volumeMounts:
+            - name: config
+              mountPath: /etc/my-agent
+              readOnly: true
+      volumes:
+        - name: config
+          hostPath:
+            path: /etc/my-agent
+            type: DirectoryOrCreate
+```
+
+✅ **Correct** - `type: Directory` (or `File`) when the path must already exist on the node:
+
+```yaml
+      volumes:
+        - name: config
+          hostPath:
+            path: /etc/my-agent
+            type: Directory
+```
+
+**Configuration:**
+
+Exclude host directories the module cannot move, such as the data of a component that also runs without Deckhouse and keeps its standalone layout. Each entry excludes the directory itself and everything below it, in every object of the module:
+
+```yaml
+# .dmtlint.yaml
+linters-settings:
+  container:
+    exclude-rules:
+      host-path:
+        - /var/lib/etcd
+        - /var/lib/my-agent
+```
+
+Per-rule impact for container rules is set under the `global` section. Every finding is a warning for now; once writes outside `/var` become errors, `impact: warn` keeps them warnings:
+
+```yaml
+# .dmtlint.yaml
+global:
+  linters-settings:
+    container:
+      rules:
+        host-path:
+          impact: warn   # error | warn (default: error)
 ```

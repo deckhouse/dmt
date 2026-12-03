@@ -1,0 +1,36 @@
+description: >
+  hostPath volumes that write to the host where a Deckhouse Engine node does not
+  keep the data are flagged as warnings: a read-write mount outside /var, a
+  DirectoryOrCreate volume outside /var even when mounted read-only, a write into
+  /var outside the module data directory, and a write outside /var in the pod of
+  a NodeStaticPodRequest. Read-only mounts, kernel filesystems, the /run tmpfs,
+  /etc/kubernetes, kubelet's directory and /var/lib/deckhouse/<module> pass.
+module: module
+expect:
+  - linter: container
+    rule: host-path
+    level: warn
+    textContains: 'mounts host path "/opt/agent" read-write, but only /var is writable on a Deckhouse Engine node'
+    count: 1
+  - linter: container
+    rule: host-path
+    level: warn
+    textContains: 'kubelet creates host path "/etc/agent/pki" if it is missing, but only /var is writable on a Deckhouse Engine node: use type Directory'
+    count: 1
+  - linter: container
+    rule: host-path
+    level: warn
+    textContains: 'mounts host path "/var/lib/agent" read-write, but a module keeps its data on the host under "/var/lib/deckhouse/e2e-host-path"'
+    count: 1
+  - linter: container
+    rule: host-path
+    level: warn
+    textContains: 'mounts host path "/opt/static-agent" read-write'
+    count: 1
+  - linter: container
+    rule: host-path
+    count: 4
+expectPass:
+  - linter: container
+    rule: host-path
+    level: error

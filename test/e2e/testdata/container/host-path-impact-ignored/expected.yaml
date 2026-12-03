@@ -1,0 +1,17 @@
+description: >
+  The per-rule impact of host-path is read from the global section of
+  .dmtlint.yaml: with impact ignored the finding is kept at the ignored level
+  and never reported as a warning or an error.
+module: module
+expect:
+  - linter: container
+    rule: host-path
+    level: ignored
+    count: 1
+expectPass:
+  - linter: container
+    rule: host-path
+    level: warn
+  - linter: container
+    rule: host-path
+    level: error

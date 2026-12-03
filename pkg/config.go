@@ -419,6 +419,7 @@ type ContainerLinterRules struct {
 	ReadinessRule                RuleConfig
 	MountPointsRule              RuleConfig
 	SysCgroupMountRule           RuleConfig
+	HostPathRule                 RuleConfig
 	PodSecurityStandardsRule     RuleConfig
 	SPEDescriptionRule           RuleConfig
 	SPEUnusedRule                RuleConfig
@@ -446,6 +447,8 @@ type ContainerExcludeRules struct {
 
 	Description StringRuleExcludeList
 	MountPoints StringRuleExcludeList
+
+	HostPath DirectoryRuleExcludeList
 
 	SecurityPolicyExceptionUnused StringRuleExcludeList
 }

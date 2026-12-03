@@ -1,0 +1,6 @@
+global:
+  linters-settings:
+    container:
+      rules:
+        host-path:
+          impact: ignored

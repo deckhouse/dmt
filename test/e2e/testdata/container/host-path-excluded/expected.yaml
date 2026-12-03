@@ -1,0 +1,13 @@
+description: >
+  exclude-rules.host-path takes host directories: each excludes itself and
+  everything below it, a trailing slash makes no difference, and a sibling
+  directory whose name only starts the same stays flagged.
+module: module
+expect:
+  - linter: container
+    rule: host-path
+    textContains: 'host path "/opt/agent-extra"'
+    count: 1
+  - linter: container
+    rule: host-path
+    count: 1

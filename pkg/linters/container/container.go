@@ -96,6 +96,7 @@ func (l *Container) rules(objects []rules.ObjectContainers) []pkg.Rule {
 		rules.NewSecurityPolicyExceptionDescriptionRule(m, level(cfg.Rules.SPEDescriptionRule)),
 		rules.NewSecurityPolicyExceptionUnusedRule(cfg.ExcludeRules.SecurityPolicyExceptionUnused.Get(), m, level(cfg.Rules.SPEUnusedRule)),
 		rules.NewSecurityPolicyExceptionSchemaRule(m, level(cfg.Rules.SPESchemaRule)),
+		rules.NewHostPathRule(cfg.ExcludeRules.HostPath.Get(), m, level(cfg.Rules.HostPathRule)),
 
 		// container-scoped, over every container including init ones
 		rules.NewNameDuplicatesRule(objects, level(cfg.Rules.NameDuplicatesRule)),
