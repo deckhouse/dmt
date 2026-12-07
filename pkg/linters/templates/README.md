@@ -11,6 +11,7 @@ Proper template validation prevents runtime issues, ensures applications are pro
 | Rule | Description | Configurable | Default |
 |------|-------------|--------------|---------|
 | [vpa](#vpa) | Validates VerticalPodAutoscalers for pod controllers | ✅ | enabled |
+| [vpa-resources-condition](#vpa-resources-condition) | Forbids VPA checks (`has "vertical-pod-autoscaler"`, `autoscaling.k8s.io` capabilities) inside container `resources` | ✅ | enabled (warn) |
 | [pdb](#pdb) | Validates PodDisruptionBudgets for deployments and statefulsets | ✅ | enabled |
 | [kube-rbac-proxy](#kube-rbac-proxy) | Validates kube-rbac-proxy CA certificates in namespaces | ✅ | enabled |
 | [service-port](#service-port) | Validates services use named target ports | ✅ | enabled |
@@ -3971,4 +3972,79 @@ linters-settings:
       httproute-redirect:
         - name: istio                 # ListenerSet name (optional; omit to match any)
           section: istio-redirect     # redirect section intentionally left without a redirecting HTTPRoute
+```
+
+---
+
+### vpa-resources-condition
+
+**Purpose:** Keeps container `resources` independent of VPA, so a pod always
+starts with its requests and limits.
+
+**Description:**
+
+Scans the raw template sources (`.yaml`, `.yml`, `.tpl` under `templates/`):
+after rendering the condition is gone, and a container without requests looks
+the same as one that never had them. Inside a container `resources:` block —
+including `requests:`, `limits:` and single values — every `if` / `else if`
+whose condition checks VPA is reported:
+
+- `.Values.global.enabledModules | has "vertical-pod-autoscaler"` (and `-crd`)
+- `.Capabilities.APIVersions.Has "autoscaling.k8s.io/..."`
+
+The same check guarding the `VerticalPodAutoscaler` object itself is fine. A
+`resources:` holding a list (an RBAC rule's resource names) is not container
+resources and is skipped.
+
+**Why it matters:**
+
+The VPA admission webhook overwrites requests on pod creation whatever the
+template says, so the condition gains nothing. It costs a lot: until VPA has a
+recommendation (new cluster, first enable of the module, new component) or when
+the webhook is unavailable (`failurePolicy: Ignore`), the container gets no
+requests, and a pod with no requests and limits is `BestEffort` until it is
+recreated. The rule dates from 2020, when a linter forbade requests next to
+VPA; that ban was dropped in deckhouse#3919.
+
+**Examples:**
+
+❌ **Incorrect** — requests depend on VPA:
+
+```yaml
+        resources:
+          requests:
+            {{- include "helm_lib_module_ephemeral_storage_only_logs" . | nindent 12 }}
+{{- if not (.Values.global.enabledModules | has "vertical-pod-autoscaler") }}
+            {{- include "webhook_resources" . | nindent 12 }}
+{{- end }}
+```
+
+```text
+Warning: Container resources must not depend on VPA: render requests and limits unconditionally. VPA overrides them through its admission webhook anyway, while without them the pod starts as BestEffort until VPA has a recommendation
+```
+
+✅ **Correct** — requests are always rendered:
+
+```yaml
+        resources:
+          requests:
+            {{- include "helm_lib_module_ephemeral_storage_only_logs" . | nindent 12 }}
+            {{- include "webhook_resources" . | nindent 12 }}
+```
+
+**Configuration:**
+
+The rule reports warnings by default; raise it with a per-rule impact. Files and
+directories (relative to the module root) can be excluded:
+
+```yaml
+# .dmtlint.yaml
+linters-settings:
+  templates:
+    exclude-rules:
+      vpa-resources-condition:
+        files:
+          - templates/legacy/deployment.yaml
+        directories:
+          - templates/vendor/
 ```

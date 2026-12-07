@@ -1,0 +1,6 @@
+linters-settings:
+  templates:
+    exclude-rules:
+      vpa-resources-condition:
+        files:
+          - templates/deployment.yaml

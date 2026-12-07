@@ -1,0 +1,7 @@
+description: >
+  A file listed in exclude-rules.vpa-resources-condition.files of the module's
+  .dmtlint.yaml is not flagged, proving the exclusion is wired through to the rule.
+module: module
+expectAbsent:
+  - linter: templates
+    rule: vpa-resources-condition

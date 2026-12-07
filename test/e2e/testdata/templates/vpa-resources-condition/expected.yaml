@@ -1,0 +1,11 @@
+description: >
+  A VPA check inside a container's resources.requests must be flagged by the
+  vpa-resources-condition rule at the default warn level, exactly once: the
+  same check guarding the VerticalPodAutoscaler object itself is fine.
+module: module
+expect:
+  - linter: templates
+    rule: vpa-resources-condition
+    level: warn
+    count: 1
+    textContains: "Container resources must not depend on VPA"

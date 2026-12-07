@@ -164,6 +164,7 @@ var staticRules = map[string]set.Set{
 		templatesrules.SchemaValidationRuleName,
 		templatesrules.ServicePortRuleName,
 		templatesrules.VPARuleName,
+		templatesrules.VPAResourcesConditionRuleName,
 		templatesrules.WebhookConfigurationRuleName,
 		templatesrules.WerfRuleName,
 	),

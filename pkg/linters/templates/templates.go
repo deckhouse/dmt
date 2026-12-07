@@ -139,6 +139,10 @@ func (l *Templates) rules() []pkg.Rule {
 			m, level(cfg.Rules.HTTPSCertificateReuseRule)),
 		rules.NewListenerSetRedirectRule(cfg.ExcludeRules.ListenerSetRedirect.Get(), m, level(cfg.Rules.ListenerSetRedirectRule)),
 		rules.NewHTTPRouteRedirectRule(cfg.ExcludeRules.HTTPRouteRedirect.Get(), m, level(cfg.Rules.HTTPRouteRedirectRule)),
+		rules.NewVPAResourcesConditionRule(
+			cfg.ExcludeRules.VPAResourcesCondition.Files.Get(),
+			cfg.ExcludeRules.VPAResourcesCondition.Directories.Get(),
+			m, level(cfg.Rules.VPAResourcesConditionRule)),
 	)
 }
 
