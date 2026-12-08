@@ -83,6 +83,13 @@ go-mod:
     - go mod tidy
     - git diff --exit-code go.mod go.sum
 
+# GitHub shows .github/README.md (README.md with the mirror notice) instead of README.md.
+github-readme:
+  extends: .checks
+  needs: []
+  script:
+    - bash .gitlab/scripts/github-readme.sh --check
+
 golangci-lint:
   extends: [.go, .checks]
   script:
