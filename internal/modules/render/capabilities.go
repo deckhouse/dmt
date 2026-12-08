@@ -17,7 +17,8 @@ limitations under the License.
 package render
 
 // ExtraAPIVersions are the API versions dmt adds on top of Helm's defaults so
-// templates gating on them (VPA, cert-manager, Gateway API, SecurityPolicyException)
+// templates gating on them (VPA, cert-manager, Gateway API, SecurityPolicyException,
+// multitenancy-manager grantable cluster resources)
 // render offline. Pass the result to Render via Options.ExtraAPIVersions.
 func ExtraAPIVersions() []string {
 	return []string{
@@ -27,5 +28,7 @@ func ExtraAPIVersions() []string {
 		"gateway.networking.k8s.io/v1/Gateway",
 		"gateway.networking.k8s.io/v1/HTTPRoute",
 		"gateway.networking.k8s.io/v1/ListenerSet",
+		"multitenancy.deckhouse.io/v1alpha1/GrantableClusterResourceDefinition",
+		"multitenancy.deckhouse.io/v1alpha1/GrantableClusterResourceReference",
 	}
 }

@@ -1,0 +1,9 @@
+---
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceDefinition
+metadata:
+  name: widgets
+spec:
+  grantedResource:
+    apiGroup: example.deckhouse.io
+    kind: WidgetClass

@@ -299,6 +299,7 @@ properties:
       - operator-postgres
       - admission-policy-engine
       - admission-policy-engine-crd
+      - multitenancy-manager
   discovery:
     additionalProperties: true
     type: object

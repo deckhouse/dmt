@@ -163,6 +163,8 @@ go test ./test/e2e/ -run 'TestE2E/<linter>/<your-case>' -v
 | `templates/certificate-gateway-issuer-disabled` | `certificate-gateway-issuer` excluded via `templates.exclude-rules` |
 | `templates/vpa-resources-condition` | `vpa-resources-condition` (warn: VPA check inside `resources.requests`; the same check around the VPA object passes) |
 | `templates/vpa-resources-condition-excluded` | `vpa-resources-condition` exclusion via `exclude-rules.vpa-resources-condition.files` |
+| `templates/grantable-definition-name` | `grantable-definition-name` (warn: builtin kind under another name, kind of another module's CRD; own-CRD plural, `<plural>.<group>` and value-backed names pass) |
+| `templates/grantable-definition-name-excluded` | `grantable-definition-name` exclusion via `exclude-rules.grantable-definition-name` |
 | `templates/registry` | `registry` (global dockercfg without module override) |
 | `templates/enabled-modules` | `enabled-modules` (deprecated `.Values.global.enabledModules | has`) |
 | `templates/documentation-links` | `documentation-links` (warn: public link in a plain `.yaml` rules file, with the helper and the rename hint) |

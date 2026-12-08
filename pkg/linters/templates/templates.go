@@ -143,6 +143,7 @@ func (l *Templates) rules() []pkg.Rule {
 			cfg.ExcludeRules.VPAResourcesCondition.Files.Get(),
 			cfg.ExcludeRules.VPAResourcesCondition.Directories.Get(),
 			m, level(cfg.Rules.VPAResourcesConditionRule)),
+		rules.NewGrantableDefinitionNameRule(cfg.ExcludeRules.GrantableDefinitionName.Get(), m, level(cfg.Rules.GrantableDefinitionNameRule)),
 	)
 }
 

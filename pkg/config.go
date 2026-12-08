@@ -160,6 +160,7 @@ type TemplatesLinterRules struct {
 	HTTPRouteRedirectRule              RuleConfig
 	CertificateGatewayIssuerRule       RuleConfig
 	VPAResourcesConditionRule          RuleConfig
+	GrantableDefinitionNameRule        RuleConfig
 }
 
 type PrometheusRuleSettings struct {
@@ -192,6 +193,7 @@ type TemplatesExcludeRules struct {
 	ListenerSetRedirect            ListenerSetRedirectExcludeList
 	HTTPRouteRedirect              HTTPRouteRedirectExcludeList
 	VPAResourcesCondition          PathRuleExclude
+	GrantableDefinitionName        StringRuleExcludeList
 }
 
 type ListenerSetRedirectExcludeList []ListenerSetRedirectExclude

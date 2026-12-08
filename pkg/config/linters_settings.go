@@ -271,6 +271,7 @@ type TemplatesLinterRules struct {
 	HTTPRouteRedirectRule              RuleConfig `mapstructure:"httproute-redirect"`
 	CertificateGatewayIssuerRule       RuleConfig `mapstructure:"certificate-gateway-issuer"`
 	VPAResourcesConditionRule          RuleConfig `mapstructure:"vpa-resources-condition"`
+	GrantableDefinitionNameRule        RuleConfig `mapstructure:"grantable-definition-name"`
 }
 
 type TemplatesExcludeRules struct {
@@ -296,6 +297,7 @@ type TemplatesExcludeRules struct {
 	ListenerSetRedirect            ListenerSetRedirectExcludeList `mapstructure:"listenerset-redirect"`
 	HTTPRouteRedirect              HTTPRouteRedirectExcludeList   `mapstructure:"httproute-redirect"`
 	VPAResourcesCondition          PathRuleExclude                `mapstructure:"vpa-resources-condition"`
+	GrantableDefinitionName        StringRuleExcludeList          `mapstructure:"grantable-definition-name"`
 }
 
 type EnabledModulesExcludeRule struct {

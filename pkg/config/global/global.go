@@ -188,6 +188,7 @@ type TemplatesLinterRules struct {
 	HTTPRouteRedirectRule              RuleConfig `mapstructure:"httproute-redirect"`
 	CertificateGatewayIssuerRule       RuleConfig `mapstructure:"certificate-gateway-issuer"`
 	VPAResourcesConditionRule          RuleConfig `mapstructure:"vpa-resources-condition"`
+	GrantableDefinitionNameRule        RuleConfig `mapstructure:"grantable-definition-name"`
 }
 
 func (c LinterConfig) IsWarn() bool {

@@ -12,6 +12,7 @@ Proper template validation prevents runtime issues, ensures applications are pro
 |------|-------------|--------------|---------|
 | [vpa](#vpa) | Validates VerticalPodAutoscalers for pod controllers | ✅ | enabled |
 | [vpa-resources-condition](#vpa-resources-condition) | Forbids VPA checks (`has "vertical-pod-autoscaler"`, `autoscaling.k8s.io` capabilities) inside container `resources` | ✅ | enabled (warn) |
+| [grantable-definition-name](#grantable-definition-name) | Requires a GrantableClusterResourceDefinition to be named after the plural of its `spec.grantedResource` | ✅ | enabled (warn) |
 | [pdb](#pdb) | Validates PodDisruptionBudgets for deployments and statefulsets | ✅ | enabled |
 | [kube-rbac-proxy](#kube-rbac-proxy) | Validates kube-rbac-proxy CA certificates in namespaces | ✅ | enabled |
 | [service-port](#service-port) | Validates services use named target ports | ✅ | enabled |
@@ -4047,4 +4048,102 @@ linters-settings:
           - templates/legacy/deployment.yaml
         directories:
           - templates/vendor/
+```
+
+---
+
+### grantable-definition-name
+
+**Purpose:** Keeps the name of a `GrantableClusterResourceDefinition`
+(`multitenancy.deckhouse.io/v1alpha1`) equal to the resource it grants, the way
+a CRD is named after its plural.
+
+**Description:**
+
+Checks every rendered `GrantableClusterResourceDefinition` of the module.
+`metadata.name` must be the plural of `spec.grantedResource` (`apiGroup` +
+`kind`), or `<plural>.<apiGroup>` — the CRD naming — only when the plural alone
+collides with a resource of another group or a built-in Kubernetes resource.
+The plural is taken from:
+
+1. a built-in table of cluster-scoped resources: `StorageClass`,
+   `PriorityClass`, `RuntimeClass`, `IngressClass`, `ClusterRole`,
+   `VolumeSnapshotClass` (`snapshot.storage.k8s.io`), `Namespace`, `Node`,
+   `PersistentVolume`, `CSIDriver`, `GatewayClass` and the other cluster-scoped
+   kinds of Kubernetes;
+2. a CRD of the same module: the files under `crds/` (at any depth, except
+   `doc-ru-*`) and the CRDs among the rendered objects, matched by group and kind.
+
+Which form is valid depends on where the kind comes from:
+
+| Granted kind | Valid names |
+|---|---|
+| built-in (from the table, including the core group) | `<plural>` only: the built-in resource owns its plural |
+| CRD of the module whose plural is also the plural of a built-in resource (`ingressclasses.example.deckhouse.io`) | `<plural>.<apiGroup>` only |
+| any other CRD of the module | `<plural>` or `<plural>.<apiGroup>`: dmt does not see other modules, so a qualified name for a collision with another module's resource is accepted |
+
+A kind found in neither — a CRD of another module — is reported as a warning
+saying the name cannot be verified. A value-backed definition (no
+`spec.grantedResource` or an empty `kind`) has no resource to be named after:
+its name has to be lowercase kebab-case of at most 63 characters and must not
+be the plural of a built-in resource or of a CRD of the module, or it would read
+as that resource.
+
+Templates usually gate the definition on
+`.Capabilities.APIVersions.Has "multitenancy.deckhouse.io/v1alpha1/GrantableClusterResourceDefinition"`;
+dmt renders with that API version (and `GrantableClusterResourceReference`)
+available. A definition gated on `.Values.global.enabledModules | has
+"multitenancy-manager"` renders only if the global values list that module.
+
+**Why it matters:**
+
+ClusterResourceGrantPolicy, AvailableClusterResource and the
+GrantableClusterResourceReferences address a definition by its name. A name
+that differs from the resource makes it read as a different resource, and two
+modules naming definitions after their own taste collide.
+
+**Examples:**
+
+❌ **Incorrect:**
+
+```yaml
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceDefinition
+metadata:
+  name: priority-classes
+spec:
+  grantedResource:
+    apiGroup: scheduling.k8s.io
+    kind: PriorityClass
+```
+
+```text
+Warning: Module "my-module": GrantableClusterResourceDefinition "priority-classes" must be named "priorityclasses": scheduling.k8s.io/PriorityClass is a built-in resource, its plural is unambiguous and takes no group suffix
+```
+
+✅ **Correct:**
+
+```yaml
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceDefinition
+metadata:
+  name: priorityclasses
+spec:
+  grantedResource:
+    apiGroup: scheduling.k8s.io
+    kind: PriorityClass
+```
+
+**Configuration:**
+
+The rule reports warnings by default; raise it with a per-rule impact. Definitions
+can be excluded by name:
+
+```yaml
+# .dmtlint.yaml
+linters-settings:
+  templates:
+    exclude-rules:
+      grantable-definition-name:
+        - legacy-definition-name
 ```

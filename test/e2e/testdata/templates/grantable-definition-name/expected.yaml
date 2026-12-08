@@ -1,0 +1,33 @@
+description: >
+  GrantableClusterResourceDefinitions rendered behind the multitenancy capability
+  check are named after the plural of their granted resource: an own-CRD plural,
+  a builtin short plural and a value-backed kebab-case name pass; a builtin kind
+  under another name, a builtin kind under "<plural>.<group>" and a kind of
+  another module's CRD are reported at the default warn level.
+module: module
+expect:
+  - linter: templates
+    rule: grantable-definition-name
+    level: warn
+    count: 1
+    textContains: 'GrantableClusterResourceDefinition "priority-classes" must be named "priorityclasses": scheduling.k8s.io/PriorityClass is a built-in resource'
+  - linter: templates
+    rule: grantable-definition-name
+    level: warn
+    count: 1
+    textContains: 'GrantableClusterResourceDefinition "volumesnapshotclasses.snapshot.storage.k8s.io" must be named "volumesnapshotclasses"'
+  - linter: templates
+    rule: grantable-definition-name
+    level: warn
+    count: 1
+    textContains: 'the name of GrantableClusterResourceDefinition "gadgets" cannot be verified'
+expectAbsent:
+  - linter: templates
+    rule: grantable-definition-name
+    textContains: '"widgetclasses"'
+  - linter: templates
+    rule: grantable-definition-name
+    textContains: '"storageclasses"'
+  - linter: templates
+    rule: grantable-definition-name
+    textContains: '"loadbalancerclasses"'

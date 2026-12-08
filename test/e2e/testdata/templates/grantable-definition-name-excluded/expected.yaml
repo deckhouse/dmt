@@ -1,0 +1,8 @@
+description: >
+  A GrantableClusterResourceDefinition listed in
+  exclude-rules.grantable-definition-name of the module's .dmtlint.yaml is not
+  flagged, proving the exclusion is wired through to the rule.
+module: module
+expectAbsent:
+  - linter: templates
+    rule: grantable-definition-name

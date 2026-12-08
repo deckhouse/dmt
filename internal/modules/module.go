@@ -497,6 +497,8 @@ func mapTemplatesRules(linterSettings *pkg.LintersSettings, configSettings *conf
 	rules.CertificateGatewayIssuerRule.SetLevel(globalRules.CertificateGatewayIssuerRule.Impact, fallbackImpact)
 	// warn by default: deckhouse still has ~100 such conditions to remove first.
 	rules.VPAResourcesConditionRule.SetLevel(globalRules.VPAResourcesConditionRule.Impact, pkg.Warn.String())
+	// warn by default: the rule is new, and modules shipping a misnamed definition need a release to rename it.
+	rules.GrantableDefinitionNameRule.SetLevel(globalRules.GrantableDefinitionNameRule.Impact, pkg.Warn.String())
 }
 
 // mapOpenAPIRules configures OpenAPI linter rules
@@ -651,6 +653,7 @@ func mapTemplatesExclusionsAndSettings(linterSettings *pkg.LintersSettings, conf
 	excludes.HTTPRouteRedirect = configExcludes.HTTPRouteRedirect.Get()
 	excludes.VPAResourcesCondition.Files = pkg.StringRuleExcludeList(configExcludes.VPAResourcesCondition.Files)
 	excludes.VPAResourcesCondition.Directories = pkg.DirectoryRuleExcludeList(configExcludes.VPAResourcesCondition.Directories)
+	excludes.GrantableDefinitionName = pkg.StringRuleExcludeList(configExcludes.GrantableDefinitionName)
 
 	// Additional settings
 	linterSettings.Templates.PrometheusRuleSettings.Disable = configSettings.Templates.PrometheusRules.Disable

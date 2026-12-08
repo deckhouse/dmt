@@ -143,6 +143,7 @@ var staticRules = map[string]set.Set{
 		templatesrules.DeprecatedHTTPRouteAnnotationsRuleName,
 		templatesrules.DocumentationLinksRuleName,
 		templatesrules.EnabledModulesRuleName,
+		templatesrules.GrantableDefinitionNameRuleName,
 		templatesrules.GatewayEnablementRuleName,
 		templatesrules.GrafanaRuleName,
 		templatesrules.HTTPRouteRedirectRuleName,

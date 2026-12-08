@@ -1,0 +1,5 @@
+linters-settings:
+  templates:
+    exclude-rules:
+      grantable-definition-name:
+        - widgets

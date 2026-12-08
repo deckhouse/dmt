@@ -1,0 +1,53 @@
+{{- if .Capabilities.APIVersions.Has "multitenancy.deckhouse.io/v1alpha1/GrantableClusterResourceDefinition" }}
+---
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceDefinition
+metadata:
+  name: widgetclasses
+spec:
+  grantedResource:
+    apiGroup: example.deckhouse.io
+    kind: WidgetClass
+---
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceDefinition
+metadata:
+  name: storageclasses
+spec:
+  grantedResource:
+    apiGroup: storage.k8s.io
+    kind: StorageClass
+---
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceDefinition
+metadata:
+  name: volumesnapshotclasses.snapshot.storage.k8s.io
+spec:
+  grantedResource:
+    apiGroup: snapshot.storage.k8s.io
+    kind: VolumeSnapshotClass
+---
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceDefinition
+metadata:
+  name: priority-classes
+spec:
+  grantedResource:
+    apiGroup: scheduling.k8s.io
+    kind: PriorityClass
+---
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceDefinition
+metadata:
+  name: gadgets
+spec:
+  grantedResource:
+    apiGroup: other.deckhouse.io
+    kind: Gadget
+---
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceDefinition
+metadata:
+  name: loadbalancerclasses
+spec: {}
+{{- end }}
