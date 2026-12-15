@@ -123,7 +123,12 @@ func (t *Tester) checkConversions(modulePath string, errorList *pkgerrors.TestEr
 // parseConversions validates all conversion files and returns the latest version found.
 // Returns an error if any conversion file is invalid (e.g., missing conversions array).
 func (t *Tester) parseConversions(convFolder string) (int, error) {
-	return convert.ValidateConversions(convFolder)
+	version, err := convert.ValidateConversions(convFolder)
+	if err != nil {
+		return version, fmt.Errorf("validate conversions in %q: %w", convFolder, err)
+	}
+
+	return version, nil
 }
 
 // runConversions executes testcases against the converter and records results into ErrorList.

@@ -25,6 +25,7 @@ import (
 	"math/rand"
 	"os"
 	"regexp/syntax"
+	"strings"
 	"time"
 )
 
@@ -80,12 +81,7 @@ func (*Generator) handleNoMatchOrEmptyMatch(_ *syntax.Regexp) string {
 }
 
 func (*Generator) handleLiteral(re *syntax.Regexp) string {
-	res := ""
-	for _, r := range re.Rune {
-		res += string(r)
-	}
-
-	return res
+	return string(re.Rune)
 }
 
 func (g *Generator) handleCharClass(_ *state, re *syntax.Regexp) string {
@@ -179,46 +175,46 @@ func (g *Generator) handleCapture(s *state, re *syntax.Regexp) string {
 }
 
 func (g *Generator) handleStar(s *state, re *syntax.Regexp) string {
-	res := ""
+	var res strings.Builder
 
 	count := int(math.Max(float64(s.limit), 1))
-	for range make([]struct{}, count) {
+	for range count {
 		for _, r := range re.Sub {
-			res += g.generate(s, r)
+			res.WriteString(g.generate(s, r))
 		}
 	}
 
-	return res
+	return res.String()
 }
 
 func (g *Generator) handlePlus(s *state, re *syntax.Regexp) string {
-	res := ""
+	var res strings.Builder
 
 	count := int(math.Max(float64(s.limit), 1))
-	for range make([]struct{}, count) {
+	for range count {
 		for _, r := range re.Sub {
-			res += g.generate(s, r)
+			res.WriteString(g.generate(s, r))
 		}
 	}
 
-	return res
+	return res.String()
 }
 
 func (g *Generator) handleQuest(s *state, re *syntax.Regexp) string {
-	res := ""
+	var res strings.Builder
 
 	count := 1
 	if g.debug {
 		fmt.Println("Quest", count)
 	}
 
-	for range make([]struct{}, count) {
+	for range count {
 		for _, r := range re.Sub {
-			res += g.generate(s, r)
+			res.WriteString(g.generate(s, r))
 		}
 	}
 
-	return res
+	return res.String()
 }
 
 func (g *Generator) handleRepeat(s *state, re *syntax.Regexp) string {
@@ -226,7 +222,8 @@ func (g *Generator) handleRepeat(s *state, re *syntax.Regexp) string {
 		fmt.Println("OpRepeat", re.Min, re.Max)
 	}
 
-	res := ""
+	var res strings.Builder
+
 	count := 0
 
 	re.Max = int(math.Min(float64(re.Max), float64(s.limit)))
@@ -240,20 +237,20 @@ func (g *Generator) handleRepeat(s *state, re *syntax.Regexp) string {
 
 	for i := 0; i < re.Min || i < (re.Min+count); i++ {
 		for _, r := range re.Sub {
-			res += g.generate(s, r)
+			res.WriteString(g.generate(s, r))
 		}
 	}
 
-	return res
+	return res.String()
 }
 
 func (g *Generator) handleConcat(s *state, re *syntax.Regexp) string {
-	res := ""
+	var res strings.Builder
 	for _, r := range re.Sub {
-		res += g.generate(s, r)
+		res.WriteString(g.generate(s, r))
 	}
 
-	return res
+	return res.String()
 }
 
 func (g *Generator) handleAlternate(s *state, re *syntax.Regexp) string {
@@ -273,7 +270,7 @@ func (g *Generator) Generate(limit int) string {
 func NewGenerator(regex string) (*Generator, error) {
 	re, err := syntax.Parse(regex, syntax.Perl)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse regular expression %q: %w", regex, err)
 	}
 
 	return &Generator{

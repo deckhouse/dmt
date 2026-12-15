@@ -104,7 +104,7 @@ func (r *CyrillicInEnglishRule) checkFile(fileName string) {
 func getFileContent(filename string) ([]string, error) {
 	fileBytes, err := os.ReadFile(filename)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read documentation: %w", err)
 	}
 
 	sliceData := strings.Split(string(fileBytes), "\n")

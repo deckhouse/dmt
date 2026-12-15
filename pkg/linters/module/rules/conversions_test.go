@@ -17,6 +17,7 @@ limitations under the License.
 package rules
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -80,7 +81,7 @@ func TestConversionsRule_CheckConversions(t *testing.T) {
 				openapiDir := filepath.Join(dir, "openapi")
 
 				if err := os.MkdirAll(openapiDir, 0755); err != nil {
-					return err
+					return fmt.Errorf("create conversions directory: %w", err)
 				}
 
 				return os.WriteFile(filepath.Join(openapiDir, "config-values.yaml"), []byte("x-config-version: 2"), 0644)
@@ -96,11 +97,11 @@ func TestConversionsRule_CheckConversions(t *testing.T) {
 				convDir := filepath.Join(openapiDir, "conversions")
 
 				if err := os.MkdirAll(convDir, 0755); err != nil {
-					return err
+					return fmt.Errorf("create conversions directory: %w", err)
 				}
 
 				if err := os.WriteFile(filepath.Join(openapiDir, "config-values.yaml"), []byte("x-config-version: 0"), 0644); err != nil {
-					return err
+					return fmt.Errorf("write conversion fixture: %w", err)
 				}
 
 				return os.WriteFile(filepath.Join(convDir, "v2.yaml"), []byte(`version: 2
@@ -121,11 +122,11 @@ description:
 				convDir := filepath.Join(openapiDir, "conversions")
 
 				if err := os.MkdirAll(convDir, 0755); err != nil {
-					return err
+					return fmt.Errorf("create conversions directory: %w", err)
 				}
 
 				if err := os.WriteFile(filepath.Join(openapiDir, "config-values.yaml"), []byte("x-config-version: 5"), 0644); err != nil {
-					return err
+					return fmt.Errorf("write conversion fixture: %w", err)
 				}
 
 				return os.WriteFile(filepath.Join(convDir, "v2.yaml"), []byte(`version: 2
@@ -146,11 +147,11 @@ description:
 				convDir := filepath.Join(openapiDir, "conversions")
 
 				if err := os.MkdirAll(convDir, 0755); err != nil {
-					return err
+					return fmt.Errorf("create conversions directory: %w", err)
 				}
 
 				if err := os.WriteFile(filepath.Join(openapiDir, "config-values.yaml"), []byte("x-config-version: 2"), 0644); err != nil {
-					return err
+					return fmt.Errorf("write conversion fixture: %w", err)
 				}
 
 				return os.WriteFile(filepath.Join(convDir, "v2.yaml"), []byte(`version: 2
@@ -169,11 +170,11 @@ description:
 				convDir := filepath.Join(openapiDir, "conversions")
 
 				if err := os.MkdirAll(convDir, 0755); err != nil {
-					return err
+					return fmt.Errorf("create conversions directory: %w", err)
 				}
 
 				if err := os.WriteFile(filepath.Join(openapiDir, "config-values.yaml"), []byte("x-config-version: 3"), 0644); err != nil {
-					return err
+					return fmt.Errorf("write conversion fixture: %w", err)
 				}
 
 				if err := os.WriteFile(filepath.Join(convDir, "v3.yaml"), []byte(`version: 3
@@ -182,7 +183,7 @@ conversions:
 description:
   en: "v3"
   ru: "v3 ru"`), 0644); err != nil {
-					return err
+					return fmt.Errorf("write conversion fixture: %w", err)
 				}
 
 				return nil
@@ -198,11 +199,11 @@ description:
 				convDir := filepath.Join(openapiDir, "conversions")
 
 				if err := os.MkdirAll(convDir, 0755); err != nil {
-					return err
+					return fmt.Errorf("create conversions directory: %w", err)
 				}
 
 				if err := os.WriteFile(filepath.Join(openapiDir, "config-values.yaml"), []byte("x-config-version: 4"), 0644); err != nil {
-					return err
+					return fmt.Errorf("write conversion fixture: %w", err)
 				}
 
 				if err := os.WriteFile(filepath.Join(convDir, "v2.yaml"), []byte(`version: 2
@@ -211,7 +212,7 @@ conversions:
 description:
   en: "v2"
   ru: "v2 ru"`), 0644); err != nil {
-					return err
+					return fmt.Errorf("write conversion fixture: %w", err)
 				}
 
 				return os.WriteFile(filepath.Join(convDir, "v4.yaml"), []byte(`version: 4

@@ -19,6 +19,7 @@ package rules
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -536,14 +537,14 @@ func getDeckhouseModule(modulePath string, errorList *errors.LintRuleErrorsList)
 	if err != nil {
 		errorList.Errorf("Cannot stat file %q: %s", ModuleConfigFilename, err)
 
-		return nil, err
+		return nil, fmt.Errorf("inspect module configuration: %w", err)
 	}
 
 	yamlFile, err := os.ReadFile(filepath.Join(modulePath, ModuleConfigFilename))
 	if err != nil {
 		errorList.Errorf("Cannot read file %q: %s", ModuleConfigFilename, err)
 
-		return nil, err
+		return nil, fmt.Errorf("read module configuration: %w", err)
 	}
 
 	var yml DeckhouseModule
@@ -552,7 +553,7 @@ func getDeckhouseModule(modulePath string, errorList *errors.LintRuleErrorsList)
 	if err != nil {
 		errorList.Errorf("Cannot parse file %q: %s", ModuleConfigFilename, err)
 
-		return nil, err
+		return nil, fmt.Errorf("parse %s: %w", ModuleConfigFilename, err)
 	}
 
 	return &yml, nil

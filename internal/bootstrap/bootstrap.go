@@ -19,6 +19,7 @@ package bootstrap
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -144,7 +145,7 @@ func absPathFromRawDirectory(directory string) (string, error) {
 func checkDirectoryEmpty(absDirectory string) error {
 	files := fsutils.GetFiles(absDirectory, false)
 	if len(files) > 0 {
-		return fmt.Errorf("directory is not empty. Please run bootstrap in an empty directory")
+		return errors.New("directory is not empty. Please run bootstrap in an empty directory")
 	}
 
 	log.Debug("Directory is empty, proceeding with bootstrap")
@@ -183,13 +184,13 @@ func replaceValuesModuleName(currentModuleName, newModuleName, directory string)
 		}
 
 		// Replace .Values.currentModuleName with .Values.newModuleName (camelCase)
-		oldPattern := fmt.Sprintf(".Values.%s", currentModuleName)
-		newPattern := fmt.Sprintf(".Values.%s", camelCaseNewName)
+		oldPattern := ".Values." + currentModuleName
+		newPattern := ".Values." + camelCaseNewName
 		newContent := strings.ReplaceAll(string(content), oldPattern, newPattern)
 
 		// Replace currentModuleName.internal with newModuleName.internal (camelCase)
-		oldPattern = fmt.Sprintf("%s.internal", currentModuleName)
-		newPattern = fmt.Sprintf("%s.internal", camelCaseNewName)
+		oldPattern = currentModuleName + ".internal"
+		newPattern = camelCaseNewName + ".internal"
 		newContent = strings.ReplaceAll(newContent, oldPattern, newPattern)
 
 		if err := os.WriteFile(file, []byte(newContent), filePermissions); err != nil {
@@ -330,7 +331,7 @@ func extractZip(zipPath, extractDir string) error {
 	}
 
 	if rootDir == "" {
-		return fmt.Errorf("no root directory found in zip file")
+		return errors.New("no root directory found in zip file")
 	}
 
 	// Extract files
@@ -413,7 +414,7 @@ func moveExtractedContent(tempDir, directory string) error {
 	}
 
 	if templateDir == "" {
-		return fmt.Errorf("template directory not found in temp directory")
+		return errors.New("template directory not found in temp directory")
 	}
 
 	// Move only the contents of templateDir to currentDir

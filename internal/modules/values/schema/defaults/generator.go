@@ -21,6 +21,8 @@ limitations under the License.
 package defaults
 
 import (
+	"fmt"
+
 	"dario.cat/mergo"
 	"github.com/go-openapi/spec"
 	"github.com/mohae/deepcopy"
@@ -134,7 +136,7 @@ func synthesizeString(key, pattern string, result map[string]any) error {
 
 	r, err := reggen.Generate(pattern, limit)
 	if err != nil {
-		return err
+		return fmt.Errorf("generate value for pattern %q: %w", pattern, err)
 	}
 
 	result[key] = r
@@ -177,7 +179,7 @@ func synthesizeDefault(key string, prop *spec.Schema, extension string, result m
 		}
 
 		if err := mergo.Merge(&t, ex, mergo.WithOverride); err != nil {
-			return err
+			return fmt.Errorf("merge schema example: %w", err)
 		}
 
 		result[key] = t

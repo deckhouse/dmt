@@ -17,9 +17,9 @@ limitations under the License.
 package matrix
 
 import (
-	"fmt"
 	"iter"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -172,7 +172,7 @@ func pairwise(axes []Axis) [][]int {
 func comboKey(combo []int) string {
 	parts := make([]string, len(combo))
 	for i, v := range combo {
-		parts[i] = fmt.Sprintf("%d", v)
+		parts[i] = strconv.Itoa(v)
 	}
 
 	return strings.Join(parts, ",")

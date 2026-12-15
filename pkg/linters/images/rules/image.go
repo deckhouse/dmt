@@ -134,7 +134,7 @@ func (r *ImageRule) lintOneDockerfile(path, imagesPath string) {
 
 		ers, ciVariable := isImageNameUnacceptable(line)
 		if ers {
-			errorList.WithObjectID(fmt.Sprintf("image = %s", relativeFilePath)).
+			errorList.WithObjectID("image = "+relativeFilePath).
 				WithLineNumber(linePos).
 				Errorf("Please use %s as an image name", ciVariable)
 		}

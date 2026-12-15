@@ -120,14 +120,14 @@ func getModulePackage(modulePath string, errorList *errors.LintRuleErrorsList) (
 	if err != nil {
 		errorList.Errorf("Cannot stat file %q: %s", PackageConfigFilename, err)
 
-		return nil, err
+		return nil, fmt.Errorf("inspect package configuration: %w", err)
 	}
 
 	yamlFile, err := os.ReadFile(packageFilePath)
 	if err != nil {
 		errorList.Errorf("Cannot read file %q: %s", PackageConfigFilename, err)
 
-		return nil, err
+		return nil, fmt.Errorf("read package configuration: %w", err)
 	}
 
 	var yml ModulePackage
@@ -136,7 +136,7 @@ func getModulePackage(modulePath string, errorList *errors.LintRuleErrorsList) (
 	if err != nil {
 		errorList.Errorf("Cannot parse file %q: %s", PackageConfigFilename, err)
 
-		return nil, err
+		return nil, fmt.Errorf("parse %s: %w", PackageConfigFilename, err)
 	}
 
 	return &yml, nil

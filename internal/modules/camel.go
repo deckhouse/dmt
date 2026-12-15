@@ -35,23 +35,25 @@ func addWordBoundariesToNumbers(s string) string {
 func toCamelInitCase(s string, initCase bool) string {
 	s = addWordBoundariesToNumbers(s)
 	s = strings.Trim(s, " ")
-	n := ""
+
+	var n strings.Builder
+
 	capNext := initCase
 
 	for _, v := range s {
 		if v >= 'A' && v <= 'Z' {
-			n += string(v)
+			n.WriteRune(v)
 		}
 
 		if v >= '0' && v <= '9' {
-			n += string(v)
+			n.WriteRune(v)
 		}
 
 		if v >= 'a' && v <= 'z' {
 			if capNext {
-				n += strings.ToUpper(string(v))
+				n.WriteRune(v - 'a' + 'A')
 			} else {
-				n += string(v)
+				n.WriteRune(v)
 			}
 		}
 
@@ -62,7 +64,7 @@ func toCamelInitCase(s string, initCase bool) string {
 		}
 	}
 
-	return n
+	return n.String()
 }
 
 var uppercaseAcronym = map[string]bool{

@@ -17,8 +17,10 @@ limitations under the License.
 package rules
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 
 	"github.com/itchyny/gojq"
 )
@@ -39,7 +41,7 @@ func checkStability(q *gojq.Query, code *gojq.Code, keep stableInputs) error {
 
 	after, ok := probe(code, 2, keep)
 	if ok && !reflect.DeepEqual(before, after) {
-		return fmt.Errorf("snapshot changes when only server-managed metadata changes")
+		return errors.New("snapshot changes when only server-managed metadata changes")
 	}
 
 	return nil
@@ -63,7 +65,7 @@ func probe(code *gojq.Code, version int, keep stableInputs) (any, bool) {
 	input := map[string]any{
 		"metadata": map[string]any{
 			"name": "sample", "namespace": "default", "labels": map[string]any{}, "annotations": map[string]any{},
-			"resourceVersion": fmt.Sprint(revision), "generation": generation,
+			"resourceVersion": strconv.Itoa(revision), "generation": generation,
 			"creationTimestamp": fmt.Sprintf("2026-01-0%dT00:00:00Z", created),
 			"deletionTimestamp": fmt.Sprintf("2026-02-0%dT00:00:00Z", version),
 			"managedFields":     []any{map[string]any{"manager": "sample", "operation": "Apply"}},

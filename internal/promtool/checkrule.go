@@ -88,17 +88,19 @@ func checkRuleGroups(rgs *rulefmt.RuleGroups, lintSettings rulesLintConfig) []er
 	if lintSettings.lintDuplicateRules() {
 		dRules := checkDuplicates(rgs.Groups)
 		if len(dRules) != 0 {
-			errMessage := fmt.Sprintf("%d duplicate rule(s) found.\n", len(dRules))
+			var errMessage strings.Builder
+			fmt.Fprintf(&errMessage, "%d duplicate rule(s) found.\n", len(dRules))
+
 			for _, n := range dRules {
-				errMessage += fmt.Sprintf("Metric: %s\nLabel(s):\n", n.metric)
+				fmt.Fprintf(&errMessage, "Metric: %s\nLabel(s):\n", n.metric)
 				n.label.Range(func(l labels.Label) {
-					errMessage += fmt.Sprintf("\t%s: %s\n", l.Name, l.Value)
+					fmt.Fprintf(&errMessage, "\t%s: %s\n", l.Name, l.Value)
 				})
 			}
 
-			errMessage += "Might cause inconsistency while recording expressions"
+			errMessage.WriteString("Might cause inconsistency while recording expressions")
 
-			return []error{fmt.Errorf("%w %s", errLint, errMessage)}
+			return []error{fmt.Errorf("%w %s", errLint, errMessage.String())}
 		}
 	}
 
@@ -159,7 +161,6 @@ func checkDuplicates(groups []rulefmt.RuleGroup) []compareRuleType {
 	return duplicates
 }
 
-//nolint:gocritic // ...
 func ruleMetric(rule rulefmt.Rule) string {
 	if rule.Alert != "" {
 		return rule.Alert

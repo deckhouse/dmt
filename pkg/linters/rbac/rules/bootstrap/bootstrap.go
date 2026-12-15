@@ -180,7 +180,7 @@ type builder struct {
 	prometheusFolded bool
 }
 
-func (b *builder) note(format string, args ...any) {
+func (b *builder) notef(format string, args ...any) {
 	b.notes = append(b.notes, fmt.Sprintf(format, args...))
 }
 
@@ -223,11 +223,11 @@ func (b *builder) renameBecause(kind, from, to, why string) {
 	}
 
 	if path, ok := b.in.LeftAsIs[b.producedID(kind, to)]; ok {
-		b.note("%s %s keeps its name for now: the declaration names it %s, but --fix leaves %s as it is until what \"dmt lint\" reports on that file is resolved%s", kind, from, to, path, why)
+		b.notef("%s %s keeps its name for now: the declaration names it %s, but --fix leaves %s as it is until what \"dmt lint\" reports on that file is resolved%s", kind, from, to, path, why)
 		return
 	}
 
-	b.note("%s %s will be named %s by --fix%s", kind, from, to, why)
+	b.notef("%s %s will be named %s by --fix%s", kind, from, to, why)
 }
 
 // keptName is the name field of an object the declaration writes into file that is named name today
@@ -255,7 +255,7 @@ func (b *builder) keptName(file, kind, namespace, name, derived string) string {
 	case b.in.PlacementAccepts == nil:
 		b.rename(kind, shown(name), shown(derived))
 	case !b.placementAccepts(file, kind, derived, namespace):
-		b.note("%s %s keeps its name: the placement rule refuses it in %s, and the name the declaration would give it (%s) as well -- exclude it from the placement rule, or rename it in the template as the rule wants", kind, shown(name), file, derived)
+		b.notef("%s %s keeps its name: the placement rule refuses it in %s, and the name the declaration would give it (%s) as well -- exclude it from the placement rule, or rename it in the template as the rule wants", kind, shown(name), file, derived)
 
 		return name
 	default:
@@ -323,7 +323,7 @@ func Build(in Input) Result {
 	}
 
 	for _, u := range in.Unrendered {
-		b.note("%s is in the templates but did not render with the linter's values, so this declaration does not hold it -- add it (with its `when`), or lint with --values-file values that render it, before --fix rewrites the templates", u)
+		b.notef("%s is in the templates but did not render with the linter's values, so this declaration does not hold it -- add it (with its `when`), or lint with --values-file values that render it, before --fix rewrites the templates", u)
 	}
 
 	b.templateBlocks()
@@ -366,7 +366,7 @@ func wildcardGrant(rules []rbacv1.PolicyRule) bool {
 func (b *builder) addRules(sectionName, level string, rules []rbacv1.PolicyRule, systemCapability bool) {
 	for _, r := range rules {
 		if len(r.NonResourceURLs) > 0 {
-			b.note("%s/%s: a nonResourceURLs rule (%s) has no place in resources[]; keep it in a ServiceAccount's clusterRules", sectionName, level, strings.Join(r.NonResourceURLs, ", "))
+			b.notef("%s/%s: a nonResourceURLs rule (%s) has no place in resources[]; keep it in a ServiceAccount's clusterRules", sectionName, level, strings.Join(r.NonResourceURLs, ", "))
 			continue
 		}
 
@@ -385,7 +385,7 @@ func (b *builder) addRules(sectionName, level string, rules []rbacv1.PolicyRule,
 					// module has) is an ordinary resource entry.
 					own := slices.Equal(r.ResourceNames, []string{b.in.Module})
 					if want, conventional := generatedModuleConfigVerbs[rbaccontract.CapabilityAction(level)]; !own || !conventional || !subset(r.Verbs, want) {
-						b.note("system/%s: a moduleconfigs rule the declaration does not produce (%s on %v) is not carried over; the format has no place for it", level, strings.Join(r.Verbs, ","), r.ResourceNames)
+						b.notef("system/%s: a moduleconfigs rule the declaration does not produce (%s on %v) is not carried over; the format has no place for it", level, strings.Join(r.Verbs, ","), r.ResourceNames)
 					}
 
 					continue
@@ -433,9 +433,9 @@ func (b *builder) templateBlocks() {
 			b.unmanage(o, "has no rules with these values; the declaration writes no role without them")
 			b.mark(o)
 		case o.Partial:
-			b.note("%s %s (%s) has a template block inside it: part of it depends on the values, and the declaration holds what rendered with the linter's values -- put `when` on the rules the block gates", o.Kind, o.Name, o.Path)
+			b.notef("%s %s (%s) has a template block inside it: part of it depends on the values, and the declaration holds what rendered with the linter's values -- put `when` on the rules the block gates", o.Kind, o.Name, o.Path)
 		case !o.Located && o.Path != "":
-			b.note("%s %s (%s) was not found in the text of its template, so whether it renders under a condition is unknown; the declaration writes it unconditionally -- add `when` if the template has one", o.Kind, o.Name, o.Path)
+			b.notef("%s %s (%s) was not found in the text of its template, so whether it renders under a condition is unknown; the declaration writes it unconditionally -- add `when` if the template has one", o.Kind, o.Name, o.Path)
 		}
 	}
 }
@@ -504,7 +504,7 @@ func (b *builder) capabilitiesAndLegacy() {
 			}
 
 			if len(o.Rules) == 0 {
-				b.note("ClusterRole %s (legacy %s) has no rules and grants nothing; the declaration writes no empty legacy role, so the fix drops it", o.Name, level)
+				b.notef("ClusterRole %s (legacy %s) has no rules and grants nothing; the declaration writes no empty legacy role, so the fix drops it", o.Name, level)
 			}
 
 			b.rename("ClusterRole", o.Name, rbaccontract.LegacyRolePrefix+b.in.Module+":"+rbaccontract.LegacyKebab(level))
@@ -769,7 +769,7 @@ func (b *builder) serviceAccounts() {
 				target = "templates/" + e.Path + "/rbac-for-us.yaml"
 			}
 
-			b.note("ServiceAccount %s lives in %s; the declaration keeps accounts in templates/[<path>/]rbac-for-us.yaml and --fix will write it to %s", sa.Name, sa.Path, target)
+			b.notef("ServiceAccount %s lives in %s; the declaration keeps accounts in templates/[<path>/]rbac-for-us.yaml and --fix will write it to %s", sa.Name, sa.Path, target)
 		}
 
 		e.Labels = copyLabels(sa.Labels)
@@ -778,11 +778,11 @@ func (b *builder) serviceAccounts() {
 			yes := true
 			e.AutomountToken = &yes
 
-			b.note("ServiceAccount %s mounted its token (automountServiceAccountToken unset or true); kept as true -- set false once its pods mount the token themselves", sa.Name)
+			b.notef("ServiceAccount %s mounted its token (automountServiceAccountToken unset or true); kept as true -- set false once its pods mount the token themselves", sa.Name)
 		}
 
 		for _, field := range sa.Undeclarable {
-			b.note("ServiceAccount %s has %s, which the declaration cannot carry: --fix leaves %s as it is until then -- %s", sa.Name, field, sa.Path, AccountFieldAdvice(field))
+			b.notef("ServiceAccount %s has %s, which the declaration cannot carry: --fix leaves %s as it is until then -- %s", sa.Name, field, sa.Path, AccountFieldAdvice(field))
 		}
 
 		e.Annotations = copyAnnotations(sa.Annotations)
@@ -805,7 +805,7 @@ func (b *builder) serviceAccounts() {
 			}
 
 			if !maps.Equal(copyLabels(o.Labels), e.Labels) {
-				b.note("%s %s carries labels other than ServiceAccount %s; the account's objects share its labels, so the fix writes those", o.Kind, o.Name, sa.Name)
+				b.notef("%s %s carries labels other than ServiceAccount %s; the account's objects share its labels, so the fix writes those", o.Kind, o.Name, sa.Name)
 			}
 
 			switch {
@@ -813,7 +813,7 @@ func (b *builder) serviceAccounts() {
 				rbacFrom = o.Kind + " " + o.Name
 				e.RBACAnnotations = copyAnnotations(o.Annotations)
 			case !maps.Equal(e.RBACAnnotations, copyAnnotations(o.Annotations)):
-				b.note("%s %s carries annotations other than %s; the account's roles and bindings share one set (rbacAnnotations), the set of %s is kept", o.Kind, o.Name, rbacFrom, rbacFrom)
+				b.notef("%s %s carries annotations other than %s; the account's roles and bindings share one set (rbacAnnotations), the set of %s is kept", o.Kind, o.Name, rbacFrom, rbacFrom)
 			}
 		}
 
@@ -841,7 +841,7 @@ func (b *builder) serviceAccounts() {
 				// A second binding of the same account to the same role grants nothing more, and the
 				// generator writes one binding per role: it folds into the first.
 				first := e.BindClusterRoles[slices.IndexFunc(e.BindClusterRoles, func(r rbacyaml.ClusterRoleRef) bool { return r.Name == crb.RoleRef.Name })]
-				b.note("ClusterRoleBinding %s binds %s to %s again; it folds into %s", crb.Name, sa.Name, crb.RoleRef.Name, first.BindingNameOf(b.in.Module, sa.Name))
+				b.notef("ClusterRoleBinding %s binds %s to %s again; it folds into %s", crb.Name, sa.Name, crb.RoleRef.Name, first.BindingNameOf(b.in.Module, sa.Name))
 			default:
 				ref := rbacyaml.ClusterRoleRef{Name: crb.RoleRef.Name}
 				ref.BindingName = b.keptName(accountFile(e.Path), "ClusterRoleBinding", "", crb.Name, ref.BindingNameOf(b.in.Module, sa.Name))
@@ -888,7 +888,7 @@ func (b *builder) serviceAccounts() {
 				// Role that does not exist).
 				b.unmanage(rb, "a RoleBinding to the ClusterRole "+rb.RoleRef.Name+", which bindRoles cannot express")
 			} else if ns := b.ns(rb); slices.ContainsFunc(e.BindRoles, func(r rbacyaml.RoleRef) bool { return r.Refers(ns, rb.RoleRef.Name) }) {
-				b.note("RoleBinding %s/%s binds %s to the Role %s again; it folds into one", ns, rb.Name, sa.Name, rb.RoleRef.Name)
+				b.notef("RoleBinding %s/%s binds %s to the Role %s again; it folds into one", ns, rb.Name, sa.Name, rb.RoleRef.Name)
 			} else {
 				e.BindRoles = append(e.BindRoles, b.foreignBinding(rb, e.Path, sa.Name))
 			}
@@ -927,7 +927,7 @@ func (b *builder) serviceAccounts() {
 		}
 
 		if n := len(e.ExtraClusterRoles); n > 1 {
-			b.note("ServiceAccount %s has %d ClusterRoles of its own besides d8:%s:%s; they are kept separate as extraClusterRoles -- merge them into clusterRules if nothing binds them separately", sa.Name, n, b.in.Module, sa.Name)
+			b.notef("ServiceAccount %s has %d ClusterRoles of its own besides d8:%s:%s; they are kept separate as extraClusterRoles -- merge them into clusterRules if nothing binds them separately", sa.Name, n, b.in.Module, sa.Name)
 		}
 
 		// An account and its objects share its `when`: what renders only under some values leaves a
@@ -976,11 +976,11 @@ func (b *builder) movedEntry(o Object, file, name string) {
 	}
 
 	if name == o.Name {
-		b.note("%s %s lives in %s; the access entry keeps it under its name in %s -- move it there by hand: --fix moves no object between templates", o.Kind, o.Name, o.Path, file)
+		b.notef("%s %s lives in %s; the access entry keeps it under its name in %s -- move it there by hand: --fix moves no object between templates", o.Kind, o.Name, o.Path, file)
 		return
 	}
 
-	b.note("%s %s lives in %s; the access entry writes it to %s as %s, and the lint then asks to delete the old one", o.Kind, o.Name, o.Path, file, name)
+	b.notef("%s %s lives in %s; the access entry writes it to %s as %s, and the lint then asks to delete the old one", o.Kind, o.Name, o.Path, file, name)
 }
 
 // accessToUs reports whether a RoleBinding and the Role of the module namespace it binds both live in
@@ -1140,7 +1140,7 @@ func (b *builder) prometheus(role, rb Object) bool {
 
 	place, why := b.prometheusPlace(role)
 	if why != "" {
-		b.note("Role %s keeps no name of its own in prometheusAccess: %s; it folds into access-to-%s in templates/rbac-to-us.yaml", role.Name, why, b.in.Module)
+		b.notef("Role %s keeps no name of its own in prometheusAccess: %s; it folds into access-to-%s in templates/rbac-to-us.yaml", role.Name, why, b.in.Module)
 	}
 
 	i := slices.IndexFunc(b.decl.PrometheusAccess, func(pa rbacyaml.PrometheusAccess) bool {
@@ -1163,11 +1163,11 @@ func (b *builder) prometheus(role, rb Object) bool {
 		i = len(b.decl.PrometheusAccess) - 1
 
 		if !rb.Located {
-			b.note("prometheusAccess: the template of RoleBinding %s could not be read, so whether it gated the scraper binding is unknown; add `when: .Values.global.enabledModules | has \"prometheus\"` if it did", rb.Name)
+			b.notef("prometheusAccess: the template of RoleBinding %s could not be read, so whether it gated the scraper binding is unknown; add `when: .Values.global.enabledModules | has \"prometheus\"` if it did", rb.Name)
 		}
 	} else if !b.prometheusFolded {
 		b.prometheusFolded = true
-		b.note("several Prometheus access Roles fold into one prometheusAccess (Role access-to-%s)", b.in.Module)
+		b.notef("several Prometheus access Roles fold into one prometheusAccess (Role access-to-%s)", b.in.Module)
 	}
 
 	pa := &b.decl.PrometheusAccess[i]
@@ -1177,7 +1177,7 @@ func (b *builder) prometheus(role, rb Object) bool {
 	}
 
 	if role.When != "" {
-		b.note("Role %s renders under `%s`; prometheusAccess writes the Role unconditionally and gates only the binding", role.Name, role.When)
+		b.notef("Role %s renders under `%s`; prometheusAccess writes the Role unconditionally and gates only the binding", role.Name, role.When)
 	}
 
 	for _, r := range role.Rules {
@@ -1205,7 +1205,7 @@ func (b *builder) prometheus(role, rb Object) bool {
 
 	for _, o := range []Object{role, rb} {
 		if o.Path != "" && o.Path != pa.File() {
-			b.note("%s %s lives in %s; prometheusAccess keeps it in %s and --fix will write it there", o.Kind, o.Name, o.Path, pa.File())
+			b.notef("%s %s lives in %s; prometheusAccess keeps it in %s and --fix will write it there", o.Kind, o.Name, o.Path, pa.File())
 		}
 	}
 
@@ -1393,7 +1393,7 @@ func (b *builder) resources() {
 		}
 
 		if len(acc.namespace) > 0 && scope == rbacyaml.ScopeCluster {
-			b.note("%s/%s: cluster-scoped, yet granted in a namespace capability -- the rule granted nothing through a RoleBinding and is dropped from namespace", group, resource)
+			b.notef("%s/%s: cluster-scoped, yet granted in a namespace capability -- the rule granted nothing through a RoleBinding and is dropped from namespace", group, resource)
 
 			acc.namespace = map[string]map[string]struct{}{}
 		}
@@ -1417,9 +1417,9 @@ func (b *builder) resources() {
 			if !e.HasLevels() {
 				e = rbacyaml.Resource{Group: group, Resource: resource, Scope: e.Scope,
 					NoAccess: "TODO: the templates limited this grant to specific resourceNames, which the format cannot express; grant the levels to every object or keep denying"}
-				b.note("%s/%s: every grant carried resourceNames; left as noAccess TODO instead of widening it to every object (%s)", group, resource, strings.Join(restricted, "; "))
+				b.notef("%s/%s: every grant carried resourceNames; left as noAccess TODO instead of widening it to every object (%s)", group, resource, strings.Join(restricted, "; "))
 			} else {
-				b.note("%s/%s: grants limited to resourceNames are not carried over, the format would grant them on every object: %s", group, resource, strings.Join(restricted, "; "))
+				b.notef("%s/%s: grants limited to resourceNames are not carried over, the format would grant them on every object: %s", group, resource, strings.Join(restricted, "; "))
 			}
 		}
 
@@ -1522,7 +1522,7 @@ func (b *builder) noteSubsystems() {
 		change = append(change, "remove "+strings.Join(extra, ", ")+" from module.yaml subsystems if the module is not part of "+pronoun)
 	}
 
-	b.note("the system capabilities aggregate into the subsystems [%s] and module.yaml declares [%s]: %s. The declaration takes the subsystems from module.yaml only, so the --fix of the templates follows module.yaml, and contract reports the difference until the two agree",
+	b.notef("the system capabilities aggregate into the subsystems [%s] and module.yaml declares [%s]: %s. The declaration takes the subsystems from module.yaml only, so the --fix of the templates follows module.yaml, and contract reports the difference until the two agree",
 		strings.Join(carried, ", "), strings.Join(declared, ", "), strings.Join(change, "; "))
 }
 
@@ -1692,7 +1692,7 @@ func (b *builder) dropped() {
 		}
 
 		if len(lost) > 0 {
-			b.note("%s %s (%s) carries what the format does not describe (%s); the fix drops it", o.Kind, o.Name, o.Path, strings.Join(lost, ", "))
+			b.notef("%s %s (%s) carries what the format does not describe (%s); the fix drops it", o.Kind, o.Name, o.Path, strings.Join(lost, ", "))
 		}
 	}
 }
@@ -1704,7 +1704,7 @@ func (b *builder) sharedWithDeclared() {
 	for _, kept := range b.partialKept {
 		for _, o := range b.in.Objects {
 			if o.Path == kept.Path && b.isUsed(o) && !b.unmanagedIDs[o.identity()] {
-				b.note("%s %s stays hand-written in %s, which the declaration also writes: move it to the rbac-for-us.yaml of another component directory (the placement rule accepts it in any): until then %s gets no fix", kept.Kind, kept.Name, kept.Path, kept.Path)
+				b.notef("%s %s stays hand-written in %s, which the declaration also writes: move it to the rbac-for-us.yaml of another component directory (the placement rule accepts it in any): until then %s gets no fix", kept.Kind, kept.Name, kept.Path, kept.Path)
 
 				break
 			}
@@ -1804,7 +1804,7 @@ func copyLabels(in map[string]string) map[string]string {
 func (b *builder) sharedLabels(role, binding Object) map[string]string {
 	labels := copyLabels(binding.Labels)
 	if !maps.Equal(labels, copyLabels(role.Labels)) {
-		b.note("%s %s and %s %s carry different labels; the entry has one set, the binding's is kept", role.Kind, role.Name, binding.Kind, binding.Name)
+		b.notef("%s %s and %s %s carry different labels; the entry has one set, the binding's is kept", role.Kind, role.Name, binding.Kind, binding.Name)
 	}
 
 	return labels
@@ -1814,7 +1814,7 @@ func (b *builder) sharedLabels(role, binding Object) map[string]string {
 func (b *builder) sharedAnnotations(role, binding Object) map[string]string {
 	annotations := copyAnnotations(binding.Annotations)
 	if !maps.Equal(annotations, copyAnnotations(role.Annotations)) {
-		b.note("%s %s and %s %s carry different annotations; the entry has one set, the binding's is kept", role.Kind, role.Name, binding.Kind, binding.Name)
+		b.notef("%s %s and %s %s carry different annotations; the entry has one set, the binding's is kept", role.Kind, role.Name, binding.Kind, binding.Name)
 	}
 
 	return annotations

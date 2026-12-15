@@ -17,6 +17,7 @@ limitations under the License.
 package rules
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -286,7 +287,7 @@ func TestFindPatternInGoFilesEdgeCases(t *testing.T) {
 			setup: func(base string) error {
 				dir := filepath.Join(base, "no-go-files")
 				if err := os.MkdirAll(dir, 0755); err != nil {
-					return err
+					return fmt.Errorf("create requirements fixture directory: %w", err)
 				}
 
 				content := `package main`
@@ -303,14 +304,14 @@ func TestFindPatternInGoFilesEdgeCases(t *testing.T) {
 			setup: func(base string) error {
 				dir := filepath.Join(base, "unreadable-go")
 				if err := os.MkdirAll(dir, 0755); err != nil {
-					return err
+					return fmt.Errorf("create requirements fixture directory: %w", err)
 				}
 
 				content := `package main\nfunc main() { app.Run() }`
 
 				goFile := filepath.Join(dir, "main.go")
 				if err := os.WriteFile(goFile, []byte(content), 0600); err != nil {
-					return err
+					return fmt.Errorf("write requirements fixture: %w", err)
 				}
 
 				return os.Chmod(goFile, 0000)
@@ -353,7 +354,7 @@ func TestGetDeckhouseModuleEdgeCases(t *testing.T) {
 
 				err := os.WriteFile(moduleFile, []byte(content), 0600)
 				if err != nil {
-					return err
+					return fmt.Errorf("write requirements fixture: %w", err)
 				}
 				// Make file unreadable
 				return os.Chmod(moduleFile, 0000)

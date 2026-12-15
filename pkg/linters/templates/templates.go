@@ -18,6 +18,8 @@ package templates
 
 import (
 	"context"
+	stderrors "errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -87,7 +89,7 @@ func (l *Templates) rules() []pkg.Rule {
 			rules.NewGrafanaRule(cfg, m, level(cfg.Rules.GrafanaRule)),
 			rules.NewPrometheusRule(cfg, m, level(cfg.Rules.PrometheusRule)),
 		)
-	} else if !os.IsNotExist(err) {
+	} else if !stderrors.Is(err, os.ErrNotExist) {
 		errorList.Errorf("reading the 'monitoring' folder failed: %s", err)
 	}
 
@@ -160,7 +162,7 @@ func dirExists(modulePath string, path ...string) error {
 
 	_, err := os.Stat(searchPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("inspect template directory: %w", err)
 	}
 
 	return nil

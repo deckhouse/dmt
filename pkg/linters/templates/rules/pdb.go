@@ -183,7 +183,7 @@ func parsePodControllerLabels(object storage.StoreObject) (map[string]string, er
 
 		err := converter.FromUnstructured(content, deployment)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode Deployment: %w", err)
 		}
 
 		return deployment.Spec.Template.Labels, nil
@@ -193,7 +193,7 @@ func parsePodControllerLabels(object storage.StoreObject) (map[string]string, er
 
 		err := converter.FromUnstructured(content, daemonSet)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode DaemonSet: %w", err)
 		}
 
 		return daemonSet.Spec.Template.Labels, nil
@@ -203,7 +203,7 @@ func parsePodControllerLabels(object storage.StoreObject) (map[string]string, er
 
 		err := converter.FromUnstructured(content, statefulSet)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode StatefulSet: %w", err)
 		}
 
 		return statefulSet.Spec.Template.Labels, nil

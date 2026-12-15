@@ -18,6 +18,7 @@ package rules
 
 import (
 	"context"
+	"fmt"
 	"go/parser"
 	"go/token"
 	"maps"
@@ -132,7 +133,7 @@ func getImports(filename string) (map[string]struct{}, error) {
 
 	astFile, err := parser.ParseFile(fSet, filename, nil, parser.ImportsOnly)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse imports in %q: %w", filename, err)
 	}
 
 	var imports = make(map[string]struct{})

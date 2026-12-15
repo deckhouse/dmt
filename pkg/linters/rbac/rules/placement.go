@@ -309,7 +309,7 @@ func nestedRBACForUsFinding(module, moduleNamespace, shortPath, objectKind, obje
 
 	localPrefix := strings.Join(parts, ":")
 	globalPrefix := fmt.Sprintf("%s:%s", module, strings.Join(parts, ":"))
-	systemPrefix := fmt.Sprintf("d8:%s", globalPrefix)
+	systemPrefix := "d8:" + globalPrefix
 
 	switch {
 	case strings.HasPrefix(objectName, localPrefix):

@@ -218,10 +218,15 @@ func (r *DeckhouseValidationsRule) checkDeckhouseValidations(filePath, path stri
 // newValidationsCELEnv mirrors the environment deckhouse-controller compiles
 // x-deckhouse-validations expressions in: self and oldSelf, dynamically typed.
 func newValidationsCELEnv() (*cel.Env, error) {
-	return cel.NewEnv(
+	env, err := cel.NewEnv(
 		cel.Variable(celSelfVar, cel.DynType),
 		cel.Variable(celOldSelfVar, cel.DynType),
 	)
+	if err != nil {
+		return nil, fmt.Errorf("create CEL validation environment: %w", err)
+	}
+
+	return env, nil
 }
 
 // nonEmptyStringField reports whether key holds a non-empty string, returning it.

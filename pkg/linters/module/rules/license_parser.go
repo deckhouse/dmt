@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -252,7 +253,7 @@ func initFileConfigs() map[string]FileTypeConfig {
 	return configs
 }
 
-var ErrUnsupportedFileType = fmt.Errorf("unsupported file type")
+var ErrUnsupportedFileType = errors.New("unsupported file type")
 
 // ParseFile parses a file and extracts license information
 func (p *LicenseParser) ParseFile(filename string) (*LicenseInfo, error) {
@@ -340,15 +341,15 @@ func (p *LicenseParser) getFileConfig(filename string) *FileTypeConfig {
 func (*LicenseParser) readFileHeader(filename string, size int) (string, error) {
 	file, err := os.Open(filename)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("open license file: %w", err)
 	}
 	defer file.Close()
 
 	buf := make([]byte, size)
 
 	n, err := file.Read(buf)
-	if err != nil && err.Error() != "EOF" {
-		return "", err
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("read license header: %w", err)
 	}
 
 	return string(buf[:n]), nil

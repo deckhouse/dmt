@@ -19,6 +19,7 @@ package rules
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -99,7 +100,7 @@ func (r *ContainerImageNameRule) checkObject(object storage.StoreObject) {
 func FindObjectRawImages(path string) ([]string, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open image template: %w", err)
 	}
 	defer file.Close()
 
@@ -113,7 +114,7 @@ func FindObjectRawImages(path string) ([]string, error) {
 	}
 
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("scan image references in %q: %w", path, err)
 	}
 
 	if images == nil {

@@ -702,7 +702,7 @@ func NewModule(path string, vals *chartutil.Values, globalSchema *spec.Schema, r
 
 	schemas, err := values.ComposeValuesFromSchemas(module.GetPath(), module.GetName(), globalSchema)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("compose values for module %q: %w", module.GetName(), err)
 	}
 
 	if err = values.OverrideValues(&schemas, vals); err != nil {
@@ -832,14 +832,14 @@ func ParseModuleConfigFile(path string) (*ModuleYaml, error) {
 	}
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read module configuration: %w", err)
 	}
 
 	var moduleConfig ModuleYaml
 
 	err = yaml.Unmarshal(yamlFile, &moduleConfig)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse %s: %w", moduleFilename, err)
 	}
 
 	return &moduleConfig, nil
@@ -854,14 +854,14 @@ func ParseChartFile(path string) (*ChartYaml, error) {
 	}
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read chart configuration: %w", err)
 	}
 
 	var chartYaml ChartYaml
 
 	err = yaml.Unmarshal(yamlFile, &chartYaml)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse %s: %w", chartFilename, err)
 	}
 
 	return &chartYaml, nil

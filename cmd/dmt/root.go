@@ -173,7 +173,7 @@ the config next to the caller.`,
 				Password: flags.RemotePassword,
 			})
 			if err != nil {
-				return err
+				return fmt.Errorf("initialize remote source: %w", err)
 			}
 
 			return runLint(cmd.Context(), src)
@@ -340,7 +340,7 @@ func runLintMultiple(ctx context.Context, dirs []string) error {
 	}
 
 	if hasErrors {
-		return fmt.Errorf("critical errors found")
+		return errors.New("critical errors found")
 	}
 
 	return nil

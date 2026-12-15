@@ -93,14 +93,14 @@ func Parse(parser parser, path string) error {
 func getFileYAMLContent(path string) (map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read OpenAPI schema: %w", err)
 	}
 
 	m := make(map[string]any)
 
 	err = yaml.UnmarshalStrict(data, &m)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 
 	return m, nil

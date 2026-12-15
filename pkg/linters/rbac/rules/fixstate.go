@@ -315,7 +315,7 @@ func templateGated(existing, produced string) bool {
 func writeFileAtomic(path string, content []byte, perm os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
 	if err != nil {
-		return err
+		return fmt.Errorf("create temporary RBAC file: %w", err)
 	}
 
 	tmpName := tmp.Name()
@@ -324,22 +324,22 @@ func writeFileAtomic(path string, content []byte, perm os.FileMode) error {
 		_ = tmp.Close()
 		_ = os.Remove(tmpName)
 
-		return err
+		return fmt.Errorf("write temporary RBAC file: %w", err)
 	}
 
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpName)
-		return err
+		return fmt.Errorf("close temporary RBAC file: %w", err)
 	}
 
 	if err := os.Chmod(tmpName, perm); err != nil {
 		_ = os.Remove(tmpName)
-		return err
+		return fmt.Errorf("set RBAC file permissions: %w", err)
 	}
 
 	if err := os.Rename(tmpName, path); err != nil {
 		_ = os.Remove(tmpName)
-		return err
+		return fmt.Errorf("replace RBAC file: %w", err)
 	}
 
 	return nil

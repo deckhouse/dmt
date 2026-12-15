@@ -18,7 +18,6 @@ package rules
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/deckhouse/dmt/internal/set"
@@ -76,7 +75,7 @@ func (r *KubeRbacProxyRule) Check(_ context.Context) {
 
 		if index.Kind == "Namespace" {
 			if !proxyInNamespaces.Has(index.Name) {
-				errorList.WithObjectID(fmt.Sprintf("namespace = %s", index.Name)).
+				errorList.WithObjectID("namespace = " + index.Name).
 					WithValue(proxyInNamespaces.Slice()).
 					Error("All system namespaces should contain kube-rbac-proxy CA certificate." +
 						"\n\tConsider using corresponding helm_lib helper 'helm_lib_kube_rbac_proxy_ca_certificate'.",

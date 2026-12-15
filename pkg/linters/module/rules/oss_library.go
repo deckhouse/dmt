@@ -18,6 +18,7 @@ package rules
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -93,7 +94,7 @@ func (r *OSSRule) Check(_ context.Context) {
 
 // ossFileErrorMessage formats user-facing errors for missing or invalid oss.yaml.
 func ossFileErrorMessage(err error) string {
-	if os.IsNotExist(err) {
+	if stderrors.Is(err, os.ErrNotExist) {
 		return fmt.Sprintf("module has %s folder, so it likely should have %s", imagesDir, ossFilename)
 	}
 
@@ -104,7 +105,7 @@ func ossFileErrorMessage(err error) string {
 func (r *OSSRule) verifyOssFile(moduleRoot string, errorList *errors.LintRuleErrorsList) {
 	projects, err := readOssFile(moduleRoot)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if stderrors.Is(err, os.ErrNotExist) {
 			errorList.Warn(ossFileErrorMessage(err))
 		} else {
 			errorList.Error(ossFileErrorMessage(err))
@@ -233,7 +234,7 @@ func assertOssVersionValue(prefix, fieldPath, version string, checkSemver bool, 
 func readOssFile(moduleRoot string) ([]ossProject, error) {
 	b, err := os.ReadFile(filepath.Join(moduleRoot, ossFilename))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read OSS declaration: %w", err)
 	}
 
 	return parseProjectList(b)
@@ -245,7 +246,7 @@ func parseProjectList(b []byte) ([]ossProject, error) {
 
 	err := yaml.UnmarshalStrict(b, &projects)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse %s: %w", ossFilename, err)
 	}
 
 	return projects, nil

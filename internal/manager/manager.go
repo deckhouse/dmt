@@ -216,7 +216,11 @@ func (m *Manager) Run(ctx context.Context) error {
 
 	wg.Wait()
 
-	return sourceErr
+	if sourceErr != nil {
+		return fmt.Errorf("enumerate lint targets: %w", sourceErr)
+	}
+
+	return nil
 }
 
 // progress throttles the per-target "Run linters" line. A --matrix run renders one

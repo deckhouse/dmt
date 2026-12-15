@@ -222,11 +222,15 @@ func TestRender_GoldenAndIdempotent(t *testing.T) {
 				}
 
 				rel, err := filepath.Rel(filepath.Join("testdata", fixture, "expected"), path)
-				if err == nil && !slices.Contains(paths, filepath.ToSlash(rel)) {
+				if err != nil {
+					return fmt.Errorf("resolve generated file path: %w", err)
+				}
+
+				if !slices.Contains(paths, filepath.ToSlash(rel)) {
 					stale = append(stale, rel)
 				}
 
-				return err
+				return nil
 			}))
 			assert.Empty(t, stale, "golden files the generator does not write")
 		})

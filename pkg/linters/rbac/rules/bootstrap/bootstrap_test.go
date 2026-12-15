@@ -284,10 +284,7 @@ func TestBuild_TODOsAndUnmanaged(t *testing.T) {
 
 	sort.Strings(got.Notes)
 
-	joined := ""
-	for _, n := range got.Notes {
-		joined += n + "\n"
-	}
+	joined := strings.Join(got.Notes, "\n")
 
 	assert.Contains(t, joined, "ServiceAccount webhook mounted its token")
 

@@ -200,9 +200,9 @@ type RuleNode struct {
 }
 
 // Validate the rule and return a list of encountered errors.
-//
-//nolint:nonamedreturns,gocritic // ...
-func (r *Rule) Validate(node RuleNode) (nodes []WrappedError) {
+func (r *Rule) Validate(node RuleNode) []WrappedError {
+	var nodes []WrappedError
+
 	if r.Record != "" && r.Alert != "" {
 		nodes = append(nodes, WrappedError{
 			err:     errors.New("only one of 'record' and 'alert' must be set"),

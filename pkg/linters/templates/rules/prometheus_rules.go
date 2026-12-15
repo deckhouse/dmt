@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,14 +33,14 @@ import (
 	"github.com/deckhouse/dmt/internal/promtool"
 	"github.com/deckhouse/dmt/internal/storage"
 	"github.com/deckhouse/dmt/pkg"
-	"github.com/deckhouse/dmt/pkg/errors"
+	linterrors "github.com/deckhouse/dmt/pkg/errors"
 )
 
 const (
 	PrometheusRuleName = "prometheus-rules"
 )
 
-func NewPrometheusRule(cfg *pkg.TemplatesLinterConfig, m pkg.Module, errorList *errors.LintRuleErrorsList) *PrometheusRule {
+func NewPrometheusRule(cfg *pkg.TemplatesLinterConfig, m pkg.Module, errorList *linterrors.LintRuleErrorsList) *PrometheusRule {
 	return &PrometheusRule{
 		RuleMeta: pkg.RuleMeta{
 			Name: PrometheusRuleName,
@@ -65,7 +66,7 @@ type PrometheusRule struct {
 	pkg.BoolRule
 
 	module    pkg.Module
-	errorList *errors.LintRuleErrorsList
+	errorList *linterrors.LintRuleErrorsList
 }
 
 var _ pkg.Rule = (*PrometheusRule)(nil)
@@ -188,12 +189,12 @@ type PromtoolRule struct {
 	pkg.BoolRule
 
 	module    pkg.Module
-	errorList *errors.LintRuleErrorsList
+	errorList *linterrors.LintRuleErrorsList
 }
 
 var _ pkg.Rule = (*PromtoolRule)(nil)
 
-func NewPromtoolRule(cfg *pkg.TemplatesLinterConfig, m pkg.Module, errorList *errors.LintRuleErrorsList) *PromtoolRule {
+func NewPromtoolRule(cfg *pkg.TemplatesLinterConfig, m pkg.Module, errorList *linterrors.LintRuleErrorsList) *PromtoolRule {
 	return &PromtoolRule{
 		RuleMeta: pkg.RuleMeta{
 			Name: PrometheusRuleName,
@@ -256,17 +257,17 @@ func (r *PromtoolRule) checkObject(object storage.StoreObject) {
 func marshalStorageObject(object storage.StoreObject) ([]byte, error) {
 	ispec, ok := object.Unstructured.Object["spec"]
 	if !ok {
-		return nil, fmt.Errorf("spec field not found in object 'PrometheusRule'")
+		return nil, errors.New("spec field not found in object 'PrometheusRule'")
 	}
 
 	spec, ok := ispec.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("spec field is not a map[string]any")
+		return nil, errors.New("spec field is not a map[string]any")
 	}
 
 	marshal, err := yaml.Marshal(spec)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("marshal PrometheusRule spec: %w", err)
 	}
 
 	return marshal, nil

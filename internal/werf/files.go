@@ -17,6 +17,7 @@ limitations under the License.
 package werf
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,7 +78,7 @@ func (f files) doGlob(pattern string) (map[string]any, error) {
 
 	matches, err := doublestar.Glob(filepath.Join(dir, pattern))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("match files for pattern %q: %w", pattern, err)
 	}
 
 	for _, path := range matches {
@@ -87,7 +88,7 @@ func (f files) doGlob(pattern string) (map[string]any, error) {
 
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read werf template input: %w", err)
 		}
 
 		rel, _ := filepath.Rel(f.rootDir, path)

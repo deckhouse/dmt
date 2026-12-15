@@ -82,7 +82,7 @@ func (r *SizeRule) Check(_ context.Context) {
 
 		info, err := d.Info()
 		if err != nil {
-			return err
+			return fmt.Errorf("inspect documentation entry: %w", err)
 		}
 
 		total += info.Size()

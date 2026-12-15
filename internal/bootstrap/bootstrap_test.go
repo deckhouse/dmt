@@ -19,6 +19,7 @@ package bootstrap
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -708,7 +709,7 @@ func createTestZip(zipPath string) error {
 	// Create a proper zip file for testing
 	file, err := os.Create(zipPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("create test archive: %w", err)
 	}
 	defer file.Close()
 
@@ -718,46 +719,46 @@ func createTestZip(zipPath string) error {
 	// Add the root directory as a separate entry
 	_, err = writer.Create("modules-template-main/")
 	if err != nil {
-		return err
+		return fmt.Errorf("create archive root: %w", err)
 	}
 
 	// Add a test file
 	testFile, err := writer.Create("modules-template-main/test.txt")
 	if err != nil {
-		return err
+		return fmt.Errorf("create test file entry: %w", err)
 	}
 
 	_, err = testFile.Write([]byte("test content"))
 	if err != nil {
-		return err
+		return fmt.Errorf("write test file entry: %w", err)
 	}
 
 	// Add a test directory
 	_, err = writer.Create("modules-template-main/dir1/")
 	if err != nil {
-		return err
+		return fmt.Errorf("create directory entry: %w", err)
 	}
 
 	// Add a file in the directory
 	dirFile, err := writer.Create("modules-template-main/dir1/file.txt")
 	if err != nil {
-		return err
+		return fmt.Errorf("create nested file entry: %w", err)
 	}
 
 	_, err = dirFile.Write([]byte("dir content"))
 	if err != nil {
-		return err
+		return fmt.Errorf("write nested file entry: %w", err)
 	}
 
 	// Add module.yaml file for testing
 	moduleFile, err := writer.Create("modules-template-main/module.yaml")
 	if err != nil {
-		return err
+		return fmt.Errorf("create module.yaml entry: %w", err)
 	}
 
 	_, err = moduleFile.Write([]byte("name: modules-template-main\n"))
 	if err != nil {
-		return err
+		return fmt.Errorf("write module.yaml entry: %w", err)
 	}
 
 	return nil
@@ -767,7 +768,7 @@ func createZipWithoutRoot(zipPath string) error {
 	// Create a zip file without root directory
 	file, err := os.Create(zipPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("create test archive: %w", err)
 	}
 	defer file.Close()
 
@@ -777,23 +778,23 @@ func createZipWithoutRoot(zipPath string) error {
 	// Add files directly without root directory
 	testFile, err := writer.Create("test.txt")
 	if err != nil {
-		return err
+		return fmt.Errorf("create first archive entry: %w", err)
 	}
 
 	_, err = testFile.Write([]byte("test content"))
 	if err != nil {
-		return err
+		return fmt.Errorf("write first archive entry: %w", err)
 	}
 
 	// Add another file to ensure no common root
 	anotherFile, err := writer.Create("another.txt")
 	if err != nil {
-		return err
+		return fmt.Errorf("create second archive entry: %w", err)
 	}
 
 	_, err = anotherFile.Write([]byte("another content"))
 	if err != nil {
-		return err
+		return fmt.Errorf("write second archive entry: %w", err)
 	}
 
 	return nil
@@ -803,7 +804,7 @@ func createZipWithoutRoot(zipPath string) error {
 func createLargeTestZip(zipPath string) error {
 	file, err := os.Create(zipPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("create test archive: %w", err)
 	}
 	defer file.Close()
 
@@ -813,7 +814,7 @@ func createLargeTestZip(zipPath string) error {
 	// Add a large file
 	largeFile, err := writer.Create("modules-template-main/large.txt")
 	if err != nil {
-		return err
+		return fmt.Errorf("create archive entry: %w", err)
 	}
 
 	// Write more than maxFileSize bytes
@@ -821,7 +822,7 @@ func createLargeTestZip(zipPath string) error {
 
 	_, err = largeFile.Write(largeData)
 	if err != nil {
-		return err
+		return fmt.Errorf("write archive entry: %w", err)
 	}
 
 	return nil

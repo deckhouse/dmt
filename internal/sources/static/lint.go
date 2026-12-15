@@ -341,10 +341,15 @@ func decodeValuesFile(path string) (chartutil.Values, error) {
 
 	valuesFile, err := fsutils.ExpandDir(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve values file path: %w", err)
 	}
 
-	return chartutil.ReadValuesFile(valuesFile)
+	vals, err := chartutil.ReadValuesFile(valuesFile)
+	if err != nil {
+		return vals, fmt.Errorf("load values from %q: %w", valuesFile, err)
+	}
+
+	return vals, nil
 }
 
 func getRootDirectory(dir string) string {

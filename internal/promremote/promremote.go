@@ -23,6 +23,7 @@ package promremote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -130,7 +131,7 @@ func (c *Client) WriteProto(
 	promWR *prompb.WriteRequest,
 ) (WriteResult, WriteError) {
 	if c == nil || c.inner == nil {
-		return WriteResult{}, &writeError{err: fmt.Errorf("promremote client is not configured")}
+		return WriteResult{}, &writeError{err: errors.New("promremote client is not configured")}
 	}
 
 	data, err := proto.Marshal(promWR)

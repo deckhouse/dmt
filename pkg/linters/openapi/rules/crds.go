@@ -182,7 +182,7 @@ func checkDeprecatedInPropertiesRecursively(data any, errorList *errors.LintRule
 		if _, hasDeprecated := v["deprecated"]; hasDeprecated {
 			errorList.WithObjectID(fmt.Sprintf("kind = %s ; name = %s", kind, name)).
 				WithFilePath(shortPath).
-				WithValue(fmt.Sprintf("deprecated: present at path %s", currentPath)).
+				WithValue("deprecated: present at path "+currentPath).
 				Errorf(`CRD contains "deprecated" key at path "%s", use "x-doc-deprecated: true" instead`, currentPath)
 		}
 

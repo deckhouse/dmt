@@ -347,7 +347,7 @@ func (r *ClusterRoleRef) UnmarshalYAML(node *yaml.Node) error {
 
 	var out plain
 	if err := node.Decode(&out); err != nil {
-		return err
+		return fmt.Errorf("decode cluster role reference: %w", err)
 	}
 
 	*r = ClusterRoleRef(out)
@@ -475,7 +475,7 @@ func (l *PrometheusAccessList) UnmarshalYAML(node *yaml.Node) error {
 
 		var entry PrometheusAccess
 		if err := item.Decode(&entry); err != nil {
-			return err
+			return fmt.Errorf("decode Prometheus access entry: %w", err)
 		}
 
 		out = append(out, entry)

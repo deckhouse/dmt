@@ -51,14 +51,14 @@ func Walk(root string, walkFn filepath.WalkFunc) error {
 func readDirNames(dirname string) ([]string, error) {
 	f, err := os.Open(dirname)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open chart directory: %w", err)
 	}
 
 	names, err := f.Readdirnames(-1)
 	f.Close()
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list chart directory: %w", err)
 	}
 
 	sort.Strings(names)
@@ -76,7 +76,7 @@ func symwalk(path string, info os.FileInfo, walkFn filepath.WalkFunc) error {
 		}
 
 		if info, err = os.Lstat(resolved); err != nil {
-			return err
+			return fmt.Errorf("inspect symlink target: %w", err)
 		}
 
 		if err := symwalk(path, info, walkFn); err != nil && !errors.Is(err, filepath.SkipDir) {

@@ -18,6 +18,7 @@ package bootstrap
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -54,11 +55,11 @@ func Marshal(r Result) ([]byte, error) {
 	enc.SetIndent(2)
 
 	if err := enc.Encode(r.Decl); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode RBAC declaration: %w", err)
 	}
 
 	if err := enc.Close(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("finish RBAC declaration: %w", err)
 	}
 
 	return []byte(head.String() + body.String()), nil

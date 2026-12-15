@@ -106,7 +106,7 @@ func runLint(ctx context.Context, src manager.Source) error {
 	// A source failure — a registry that would not answer — is reported after the
 	// findings, never instead of them: whatever was linted still has to be seen.
 	if sourceErr != nil {
-		return sourceErr
+		return fmt.Errorf("lint modules: %w", sourceErr)
 	}
 
 	if mng.HasCriticalErrors() {

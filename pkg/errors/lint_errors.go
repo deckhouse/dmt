@@ -54,7 +54,7 @@ type lintRuleError struct {
 	fix AutofixFunc
 }
 
-func (l *lintRuleError) EqualsTo(candidate lintRuleError) bool { //nolint:gocritic // it's a simple method
+func (l *lintRuleError) EqualsTo(candidate lintRuleError) bool {
 	return l.LinterID == candidate.LinterID &&
 		l.Text == candidate.Text &&
 		l.ObjectID == candidate.ObjectID &&

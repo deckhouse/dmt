@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/werf/nelm/v2/pkg/action"
 	"github.com/werf/nelm/v2/pkg/common"
@@ -38,7 +39,7 @@ import (
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
-func init() {
+var configureChartLoader = sync.OnceFunc(func() {
 	// nelm's chart loader prints "Cannot automatically download chart
 	// dependencies without Chart.lock or requirements.lock." to stdout when a
 	// chart declares dependencies but ships no lock file. dmt only renders
@@ -51,7 +52,7 @@ func init() {
 	// Doing it globally (rather than saving/restoring around each render) avoids a
 	// race on the process-global logger under parallel per-module linting.
 	stdlog.SetOutput(io.Discard)
-}
+})
 
 const (
 	// defaultChartVersion / defaultChartAPIVersion supply chart identity
@@ -103,8 +104,10 @@ type Options struct {
 // localized to a droppable manifest template (a failing partial, a values/schema
 // error) is a genuine render failure and is surfaced to the caller.
 func Render(ctx context.Context, namespace, releaseName string, opts Options) ([]Object, error) {
+	configureChartLoader()
+
 	if releaseName == "" {
-		return nil, fmt.Errorf("helm chart must have a name")
+		return nil, errors.New("helm chart must have a name")
 	}
 
 	cleanupStub, err := injectImageStub(opts.Path)

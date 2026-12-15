@@ -136,7 +136,7 @@ func readModuleMetadata(modulePath string) (moduleMetadata, error) {
 			return meta, nil
 		}
 
-		return meta, err
+		return meta, fmt.Errorf("read RBAC metadata: %w", err)
 	}
 
 	// The subsystems decide the aggregation edges of every system capability; a module.yaml that
@@ -1196,9 +1196,9 @@ func (run *syncRun) compareFile(file generate.File, module string, holds map[str
 		if !ok {
 			switch {
 			case expected.When == "" || holds[expected.When]:
-				out = append(out, fmt.Sprintf("%s is declared but absent from the render", expected.Identity()))
+				out = append(out, expected.Identity()+" is declared but absent from the render")
 			case exists && !run.heldByText(expected, file.Path):
-				out = append(out, fmt.Sprintf("%s is declared but absent from the render and held by no template, so its `when` does not excuse it", expected.Identity()))
+				out = append(out, expected.Identity()+" is declared but absent from the render and held by no template, so its `when` does not excuse it")
 			}
 
 			continue
@@ -1265,7 +1265,7 @@ func compareObject(expected generate.Object, actual storage.StoreObject, module 
 		} else if aggregation != nil {
 			// The generator writes no aggregationRule on any other role; one in the render collects
 			// rights the declaration does not name, and a rewrite would drop it.
-			out = append(out, fmt.Sprintf("%s: an aggregationRule is in the render but the declaration produces none", id))
+			out = append(out, id+": an aggregationRule is in the render but the declaration produces none")
 		}
 
 		// The access level decides which user-authz level a legacy role aggregates into; the same
@@ -1395,7 +1395,7 @@ func compareCapabilityLabels(expected generate.Object, actual storage.StoreObjec
 	}
 
 	if aggregation != nil {
-		out = append(out, fmt.Sprintf("%s: a capability carries rules and is aggregated by roles; it must not define aggregationRule", id))
+		out = append(out, id+": a capability carries rules and is aggregated by roles; it must not define aggregationRule")
 	}
 
 	return out

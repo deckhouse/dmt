@@ -21,7 +21,7 @@ package remote
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -37,7 +37,7 @@ import (
 	"github.com/deckhouse/dmt/internal/modules"
 	"github.com/deckhouse/dmt/pkg"
 	"github.com/deckhouse/dmt/pkg/config"
-	"github.com/deckhouse/dmt/pkg/errors"
+	linterrors "github.com/deckhouse/dmt/pkg/errors"
 	"github.com/deckhouse/dmt/pkg/scopes"
 )
 
@@ -105,7 +105,7 @@ func (s *Source) Close() {
 func (s *Source) Targets(
 	ctx context.Context,
 	cfg *config.RootConfig,
-	_ *errors.LintRuleErrorsList,
+	_ *linterrors.LintRuleErrorsList,
 	yield func(manager.Target) bool,
 ) error {
 	bundle, bundleErr := s.target(ctx, s.client, scopes.Bundle, cfg)
@@ -124,7 +124,7 @@ func (s *Source) Targets(
 		}
 	}
 
-	return stderrors.Join(bundleErr, releaseErr)
+	return errors.Join(bundleErr, releaseErr)
 }
 
 // target pulls one image and unpacks it into a module. Which linters the scope runs
@@ -173,7 +173,7 @@ func cutTagFromImagePath(imagePath string) (string, string, error) {
 	// The release image is addressed by the same tag under a sibling repository, and a
 	// digest names one manifest only — there is no tag to carry over to it.
 	if strings.Contains(imagePath, "@") {
-		return "", "", fmt.Errorf("digest not supported")
+		return "", "", errors.New("digest not supported")
 	}
 
 	// Without an empty default registry, name invents one: "deckhouse/my-module:v0.0.1"
@@ -187,12 +187,12 @@ func cutTagFromImagePath(imagePath string) (string, string, error) {
 	}
 
 	if ref.Context().RegistryStr() == "" {
-		return "", "", fmt.Errorf("registry not found in image path, expected <registry>/<repo>:<tag>")
+		return "", "", errors.New("registry not found in image path, expected <registry>/<repo>:<tag>")
 	}
 
 	tag := ref.Identifier()
 	if tag == "" {
-		return "", "", fmt.Errorf("tag not found in image path")
+		return "", "", errors.New("tag not found in image path")
 	}
 
 	return ref.Context().Name(), tag, nil

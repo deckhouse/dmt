@@ -48,7 +48,7 @@ func GetModulePaths(modulesDir string) ([]string, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("scan modules in %q: %w", modulesDir, err)
 	}
 
 	return chartDirs, nil

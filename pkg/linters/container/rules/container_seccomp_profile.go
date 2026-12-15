@@ -18,6 +18,7 @@ package rules
 
 import (
 	"context"
+	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -108,7 +109,7 @@ func (r *SeccompProfileRule) checkObject(object storage.StoreObject, containers 
 func (*SeccompProfileRule) getPodSeccompProfile(object storage.StoreObject) (*corev1.SeccompProfile, error) {
 	securityContext, err := object.GetPodSecurityContext()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read pod security context: %w", err)
 	}
 
 	if securityContext == nil {

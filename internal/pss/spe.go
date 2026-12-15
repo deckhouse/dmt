@@ -127,7 +127,7 @@ func ValidateSPE(obj map[string]any) ([]string, error) {
 
 	unknown := pruning.PruneWithOptions(o, s.structural, true, structuralschema.UnknownFieldPathOptions{TrackUnknownFieldPaths: true})
 	for _, p := range unknown {
-		res = append(res, fmt.Sprintf("%s: unknown field", p))
+		res = append(res, p+": unknown field")
 	}
 
 	defaulting.Default(o, s.structural)

@@ -18,6 +18,7 @@ package werf
 
 import (
 	"cmp"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -59,7 +60,7 @@ func GetModuleImagesWerfFiles(moduleDir string) ([]ModuleImageWerfFile, error) {
 
 	entries, err := os.ReadDir(imagesDir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list image definitions: %w", err)
 	}
 
 	var result []ModuleImageWerfFile
@@ -76,7 +77,7 @@ func GetModuleImagesWerfFiles(moduleDir string) ([]ModuleImageWerfFile, error) {
 
 		content, err := os.ReadFile(incPath)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read image definition: %w", err)
 		}
 
 		rendered, err := renderWerfIncFile(moduleDir, entry.Name(), string(content))
@@ -116,7 +117,7 @@ func renderWerfIncFile(moduleDir, imageName, content string) (string, error) {
 
 	tmpl, err := tmpl.Parse(content)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("parse image template: %w", err)
 	}
 
 	files := NewFiles(filepath.Join(moduleDir, werfFileName), moduleDir)

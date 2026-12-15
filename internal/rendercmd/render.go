@@ -21,6 +21,7 @@ limitations under the License.
 package rendercmd
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -124,7 +125,7 @@ func Render(dir, outputDir string) error {
 	}
 
 	if hasErrors {
-		return fmt.Errorf("failed to render some modules")
+		return errors.New("failed to render some modules")
 	}
 
 	return nil
@@ -238,7 +239,7 @@ func renderModuleToOutput(modulePath string, globalSchema *spec.Schema, moduleNa
 func renderEdition(modulePath string, globalSchema *spec.Schema, valuesFile, targetDir string) error {
 	files, err := modules.RenderModuleForValuesFile(modulePath, globalSchema, valuesFile)
 	if err != nil {
-		return err
+		return fmt.Errorf("render module %q: %w", modulePath, err)
 	}
 
 	for path, content := range files {

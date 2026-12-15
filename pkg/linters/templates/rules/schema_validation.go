@@ -91,7 +91,7 @@ func check(u unstructured.Unstructured) []string {
 		return nil
 	}
 
-	if err := decode(u.UnstructuredContent(), typed); err == nil {
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(u.UnstructuredContent(), typed, true); err == nil {
 		return nil
 	}
 
@@ -109,17 +109,11 @@ func check(u unstructured.Unstructured) []string {
 	clean := runtime.DeepCopyJSON(u.UnstructuredContent())
 	blankBinaryLeaves(clean, reflect.TypeOf(typed).Elem())
 
-	if err := decode(clean, typed); err != nil {
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(clean, typed, true); err != nil {
 		return violations(err)
 	}
 
 	return nil
-}
-
-// decode strictly reads an object into its API type: a field of the wrong type and
-// a field the type does not declare are both errors.
-func decode(content map[string]any, typed any) error {
-	return runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(content, typed, true)
 }
 
 // blankBinaryLeaves walks content alongside the shape of t, emptying every string

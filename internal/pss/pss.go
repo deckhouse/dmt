@@ -139,7 +139,7 @@ func renderConstraintTemplates() (map[string]regoSource, error) {
 
 		data, err := policies.ReadFile(p)
 		if err != nil {
-			return err
+			return fmt.Errorf("read embedded policy %s: %w", p, err)
 		}
 
 		f := &chart.File{Name: strings.TrimPrefix(p, ctChartDir+"/"), Data: data}
@@ -312,8 +312,13 @@ func newChart(name string) *chart.Chart {
 func renderChart(c *chart.Chart, values map[string]any) (map[string]string, error) {
 	rv, err := chartutil.ToRenderValues(c, values, chartutil.ReleaseOptions{Name: c.Name()}, chartutil.DefaultCapabilities)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("prepare policy render values: %w", err)
 	}
 
-	return engine.Render(c, rv)
+	rendered, err := engine.Render(c, rv)
+	if err != nil {
+		return rendered, fmt.Errorf("render policy templates: %w", err)
+	}
+
+	return rendered, nil
 }

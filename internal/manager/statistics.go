@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -202,7 +203,7 @@ func renderStatistics(s statistics) string {
 	writeTopBorder(&b, title)
 
 	// Modules scanned.
-	fmt.Fprintf(&b, "%s %s %s\n", bar(), cLabel(padLabel("Modules")), cCount(fmt.Sprint(s.modules)))
+	fmt.Fprintf(&b, "%s %s %s\n", bar(), cLabel(padLabel("Modules")), cCount(strconv.Itoa(s.modules)))
 	fmt.Fprintln(&b, bar())
 
 	// Severity breakdown. A zero count is dimmed so a clean run reads calmly and
@@ -218,7 +219,7 @@ func renderStatistics(s statistics) string {
 		fmt.Fprintf(&b, "%s %s\n", bar(), cLabel("By linter"))
 
 		for _, ls := range s.byLinter {
-			fmt.Fprintf(&b, "%s   %-*s %s\n", bar(), nameWidth, ls.name, cCount(fmt.Sprint(ls.count)))
+			fmt.Fprintf(&b, "%s   %-*s %s\n", bar(), nameWidth, ls.name, cCount(strconv.Itoa(ls.count)))
 		}
 	}
 
@@ -245,9 +246,9 @@ func renderStatistics(s statistics) string {
 // writeSeverity renders one severity line, e.g. `║ Errors:     5`. The count is
 // dimmed when zero and coloured with activeColor otherwise.
 func writeSeverity(b *strings.Builder, name string, count int, activeColor func(...any) string) {
-	value := activeColor(fmt.Sprint(count))
+	value := activeColor(strconv.Itoa(count))
 	if count == 0 {
-		value = cDim(fmt.Sprint(count))
+		value = cDim(strconv.Itoa(count))
 	}
 
 	fmt.Fprintf(b, "%s %s %s\n", bar(), cLabel(padLabel(name)), value)

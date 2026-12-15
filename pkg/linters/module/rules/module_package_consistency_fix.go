@@ -239,11 +239,11 @@ func marshalYAMLNode(node *yaml.Node) ([]byte, error) {
 
 	if err := enc.Encode(node); err != nil {
 		_ = enc.Close()
-		return nil, err
+		return nil, fmt.Errorf("encode package metadata: %w", err)
 	}
 
 	if err := enc.Close(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("finish package metadata: %w", err)
 	}
 
 	return buf.Bytes(), nil

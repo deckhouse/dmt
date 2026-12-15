@@ -105,12 +105,17 @@ func ExpandDir(path string) (string, error) {
 	}
 
 	if path[0] != '~' {
-		return filepath.Abs(path)
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return "", fmt.Errorf("resolve absolute path: %w", err)
+		}
+
+		return abs, nil
 	}
 
 	dir, err := homedir.Dir()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
 
 	return filepath.Join(dir, path[1:]), nil

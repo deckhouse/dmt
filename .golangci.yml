@@ -2,15 +2,25 @@ version: "2"
 linters:
   default: none
   enable:
+    - asciicheck
+    - bodyclose
     - copyloopvar
+    - depguard
     - dogsled
+    - durationcheck
     - errcheck
+    - gochecknoinits
     - gocritic
+    - goprintffuncname
     - govet
+    - inamedparam
     - ineffassign
+    - makezero
     - misspell
     - musttag
+    - nolintlint
     - nonamedreturns
+    - perfsprint
     - prealloc
     - revive
     - sloglint
@@ -20,10 +30,19 @@ linters:
     - unused
     - usestdlibvars
     - whitespace
+    - wrapcheck
     - wsl_v5
   settings:
     depguard:
       rules:
+        main:
+          files:
+            - $all
+          deny:
+            - pkg: github.com/golang/mock
+              desc: "In public archive. Use 'github.com/gojuno/minimock' instead."
+            - pkg: "github.com/samber/lo"
+              desc: "This package must not be used, because of increasing cognitive complexity."
         logger:
           deny:
             - pkg: github.com/sirupsen/logrus
@@ -83,6 +102,28 @@ linters:
                 skip-package-name-checks: true
                 skip-package-name-collision-with-go-std: false
                 extra-bad-package-names: []
+    wrapcheck:
+      extra-ignore-sigs:
+        # Forward errors unchanged through the transport and singleflight adapters.
+        - 'func (net/http.RoundTripper).RoundTrip('
+        - 'func (*golang.org/x/sync/singleflight.Group).Do('
+        # client-go checks ErrGroupDiscoveryFailed with a direct type assertion.
+        - 'func (k8s.io/client-go/discovery.ServerResourcesInterface).ServerPreferredResources('
+        - 'func (k8s.io/client-go/discovery.ServerResourcesInterface).ServerGroupsAndResources('
+        - 'func k8s.io/client-go/discovery.ServerPreferredResources('
+        - 'func k8s.io/client-go/discovery.ServerGroupsAndResources('
+        # Cancellation and EOF are part of the context and stream protocols.
+        - 'func (context.Context).Err('
+        - 'func context.Cause('
+        - 'func (io.Reader).Read('
+        - 'func (*bufio.Reader).ReadByte('
+        - 'func (*bufio.Reader).Peek('
+        - 'func io.ReadFull('
+        - 'func (*github.com/klauspost/compress/zstd.Decoder).Read('
+        # Preserve command exit errors and aggregated task errors.
+        - 'func (*github.com/spf13/cobra.Command).Execute('
+        - 'func (*github.com/hashicorp/go-multierror.Error).ErrorOrNil('
+        - 'func (*golang.org/x/sync/errgroup.Group).Wait('
   exclusions:
     generated: lax
     presets:

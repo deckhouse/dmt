@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -127,12 +128,13 @@ func TestGenerate_IncludesDefaultAndCombos(t *testing.T) {
 }
 
 func labels(variants []Variant) string {
-	out := ""
+	var out strings.Builder
+
 	for _, v := range variants {
-		out += "  - " + v.Label + "\n"
+		out.WriteString("  - " + v.Label + "\n")
 	}
 
-	return out
+	return out.String()
 }
 
 const oneOfConfigValues = `

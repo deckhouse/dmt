@@ -18,6 +18,7 @@ package rules
 
 import (
 	"context"
+	"fmt"
 
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -109,7 +110,11 @@ func getDNSPolicyAndHostNetwork(object storage.StoreObject) (string, bool, error
 		hostNetwork = statefulset.Spec.Template.Spec.HostNetwork
 	}
 
-	return dnsPolicy, hostNetwork, err
+	if err != nil {
+		return dnsPolicy, hostNetwork, fmt.Errorf("decode workload DNS settings: %w", err)
+	}
+
+	return dnsPolicy, hostNetwork, nil
 }
 
 func validateDNSPolicy(dnsPolicy string, hostNetwork bool, object storage.StoreObject, errorList *errors.LintRuleErrorsList) {

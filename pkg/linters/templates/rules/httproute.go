@@ -18,13 +18,14 @@ package rules
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/deckhouse/dmt/internal/storage"
 	"github.com/deckhouse/dmt/pkg"
-	"github.com/deckhouse/dmt/pkg/errors"
+	linterrors "github.com/deckhouse/dmt/pkg/errors"
 )
 
 const (
@@ -45,10 +46,10 @@ type HTTPRouteRule struct {
 	pkg.KindRule
 
 	module    pkg.Module
-	errorList *errors.LintRuleErrorsList
+	errorList *linterrors.LintRuleErrorsList
 }
 
-func NewHTTPRouteRule(excludeRules []pkg.KindRuleExclude, m pkg.Module, errorList *errors.LintRuleErrorsList) *HTTPRouteRule {
+func NewHTTPRouteRule(excludeRules []pkg.KindRuleExclude, m pkg.Module, errorList *linterrors.LintRuleErrorsList) *HTTPRouteRule {
 	return &HTTPRouteRule{
 		RuleMeta: pkg.RuleMeta{
 			Name: HTTPRouteRuleName,
@@ -151,7 +152,7 @@ func validateHTTPRouteParentRefs(
 	}
 
 	if !found || len(parentRefs) == 0 {
-		return fmt.Errorf("spec.parentRefs is empty, so it does not reference a ListenerSet defined in the module templates")
+		return errors.New("spec.parentRefs is empty, so it does not reference a ListenerSet defined in the module templates")
 	}
 
 	routeNamespace := route.Unstructured.GetNamespace()
@@ -168,7 +169,7 @@ func validateHTTPRouteParentRefs(
 		}
 	}
 
-	return fmt.Errorf("none of the spec.parentRefs reference a ListenerSet defined in the module templates")
+	return errors.New("none of the spec.parentRefs reference a ListenerSet defined in the module templates")
 }
 
 type listenerSetRef struct {

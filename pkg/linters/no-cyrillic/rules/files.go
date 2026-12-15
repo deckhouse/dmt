@@ -18,6 +18,7 @@ package rules
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -145,7 +146,7 @@ func (r *FilesRule) checkFile(fileName string) {
 func getFileContent(filename string) ([]string, error) {
 	fileBytes, err := os.ReadFile(filename)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read file for Cyrillic check: %w", err)
 	}
 
 	sliceData := strings.Split(string(fileBytes), "\n")

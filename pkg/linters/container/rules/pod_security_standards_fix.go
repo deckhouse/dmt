@@ -162,7 +162,7 @@ func proposeSPE(ctx context.Context, pod map[string]any, violations []pss.Violat
 
 		inventory, err := pss.Inventory(objs)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("build pod security inventory: %w", err)
 		}
 
 		return pss.Eval(ctx, bound, inventory)
@@ -203,7 +203,7 @@ func proposeSPE(ctx context.Context, pod map[string]any, violations []pss.Violat
 
 	paths, err := pss.SPEAllowancePaths()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve security exception paths: %w", err)
 	}
 
 	for name, add := range p.adds {
@@ -211,7 +211,7 @@ func proposeSPE(ctx context.Context, pod map[string]any, violations []pss.Violat
 
 		problems, err := pss.ValidateSPE(newSPE(name, ns, add))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("validate security exception %q: %w", name, err)
 		}
 
 		if len(problems) > 0 {
@@ -760,7 +760,7 @@ func (r *PodSecurityStandardsRule) speFix(ctx context.Context, object storage.St
 func writeSPE(modulePath string, object storage.StoreObject, workloads int, p *speProposal, name string) (string, error) {
 	spec, err := yaml.Marshal(map[string]any{"spec": p.adds[name]})
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("marshal security exception %q: %w", name, err)
 	}
 
 	if o, ok := p.rendered[name]; ok {
@@ -797,7 +797,7 @@ func writeSPE(modulePath string, object storage.StoreObject, workloads int, p *s
 	}
 
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil { //nolint:gosec // a helm template, as the rest
-		return "", err
+		return "", fmt.Errorf("write security exception template: %w", err)
 	}
 
 	return written, nil

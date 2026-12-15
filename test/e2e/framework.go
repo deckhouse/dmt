@@ -443,7 +443,7 @@ func Match(spec *CaseSpec, findings []pkg.LinterError) MatchResult {
 		for i := range findings {
 			if !matched[i] {
 				res.Failures = append(res.Failures,
-					fmt.Sprintf("unexpected finding (exhaustive mode): %s", formatFinding(findings[i])))
+					"unexpected finding (exhaustive mode): "+formatFinding(findings[i]))
 			}
 		}
 	}
@@ -501,14 +501,14 @@ func formatFinding(f pkg.LinterError) string {
 }
 
 func copyDir(src, dst string) error {
-	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+	err := filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
 
 		rel, err := filepath.Rel(src, path)
 		if err != nil {
-			return err
+			return fmt.Errorf("resolve fixture path: %w", err)
 		}
 
 		target := filepath.Join(dst, rel)
@@ -519,28 +519,37 @@ func copyDir(src, dst string) error {
 
 		return copyFile(path, target, info.Mode())
 	})
+	if err != nil {
+		return fmt.Errorf("copy fixture directory %q: %w", src, err)
+	}
+
+	return nil
 }
 
 func copyFile(src, dst string, mode os.FileMode) error {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return fmt.Errorf("open source fixture: %w", err)
 	}
 	defer in.Close()
 
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
+		return fmt.Errorf("create fixture directory: %w", err)
 	}
 
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
-		return err
+		return fmt.Errorf("open destination fixture: %w", err)
 	}
 
 	if _, err := io.Copy(out, in); err != nil {
 		out.Close()
-		return err
+		return fmt.Errorf("copy fixture to %q: %w", dst, err)
 	}
 
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("close destination fixture: %w", err)
+	}
+
+	return nil
 }

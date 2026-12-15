@@ -2,6 +2,7 @@ package values
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -135,7 +136,7 @@ func GetGlobalValues(rootDir string) (*spec.Schema, error) {
 	}
 
 	if values, ok := schemas[ValuesSchema]; !ok || values == nil {
-		return nil, fmt.Errorf("cannot find global values schema")
+		return nil, errors.New("cannot find global values schema")
 	}
 
 	return schemas[ValuesSchema], nil
@@ -181,7 +182,7 @@ func GetModuleValuesForValuesFile(modulePath, valuesFile string) (*spec.Schema, 
 	}
 
 	if values, ok := schemas[ValuesSchema]; !ok || values == nil {
-		return nil, fmt.Errorf("cannot find global values schema")
+		return nil, errors.New("cannot find global values schema")
 	}
 
 	return schemas[ValuesSchema], nil
@@ -198,5 +199,9 @@ func OverrideValues(values, vals *chartutil.Values) error {
 		return nil
 	}
 
-	return mergo.Merge(values, vals, mergo.WithOverride)
+	if err := mergo.Merge(values, vals, mergo.WithOverride); err != nil {
+		return fmt.Errorf("merge value overrides: %w", err)
+	}
+
+	return nil
 }

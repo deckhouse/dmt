@@ -18,6 +18,7 @@ package set
 
 import (
 	"encoding/json"
+	"fmt"
 	"sort"
 )
 
@@ -93,5 +94,10 @@ func (s Set) Size() int {
 }
 
 func (s Set) MarshalJSON() ([]byte, error) {
-	return json.Marshal(s.Slice())
+	data, err := json.Marshal(s.Slice())
+	if err != nil {
+		return nil, fmt.Errorf("marshal set elements: %w", err)
+	}
+
+	return data, nil
 }

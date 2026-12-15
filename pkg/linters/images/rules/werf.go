@@ -18,6 +18,7 @@ package rules
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -26,7 +27,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/dmt/pkg"
-	"github.com/deckhouse/dmt/pkg/errors"
+	linterrors "github.com/deckhouse/dmt/pkg/errors"
 )
 
 const (
@@ -51,13 +52,13 @@ type WerfRule struct {
 	pkg.BoolRule
 
 	module    pkg.Module
-	errorList *errors.LintRuleErrorsList
+	errorList *linterrors.LintRuleErrorsList
 }
 
 var _ pkg.Rule = (*WerfRule)(nil)
 
 func NewWerfRule(disable bool,
-	m pkg.Module, errorList *errors.LintRuleErrorsList) *WerfRule {
+	m pkg.Module, errorList *linterrors.LintRuleErrorsList) *WerfRule {
 	return &WerfRule{
 		RuleMeta: pkg.RuleMeta{
 			Name: WerfRuleName,
@@ -201,7 +202,7 @@ func splitManifests(bigFile string) []string {
 // isWerfImagesCorrect validates that the image path contains `base_images`
 func isWerfImagesCorrect(img string) error {
 	if img == "" {
-		return fmt.Errorf("image is empty")
+		return errors.New("image is empty")
 	}
 
 	// Split by '/' to analyze path components

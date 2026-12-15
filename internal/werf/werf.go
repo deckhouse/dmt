@@ -57,12 +57,12 @@ func GetWerfConfig(dir string) (string, error) {
 	{
 		content, err := os.ReadFile(werfFile)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("read werf configuration: %w", err)
 		}
 
 		tmpl, err = tmpl.Parse(string(content))
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("parse werf configuration: %w", err)
 		}
 	}
 
@@ -133,7 +133,7 @@ func parseWerfConfigTemplatesDir(rootDir string, tmpl *template.Template) error 
 		if filepath.Ext(path) == ".tmpl" {
 			data, err := os.ReadFile(path)
 			if err != nil {
-				return err
+				return fmt.Errorf("read werf template: %w", err)
 			}
 
 			name := filepath.ToSlash(path[len(templatesDir)+1:])
@@ -144,7 +144,7 @@ func parseWerfConfigTemplatesDir(rootDir string, tmpl *template.Template) error 
 
 		return nil
 	}); err != nil {
-		return err
+		return fmt.Errorf("scan werf templates: %w", err)
 	}
 
 	return nil
@@ -152,9 +152,11 @@ func parseWerfConfigTemplatesDir(rootDir string, tmpl *template.Template) error 
 
 func addTemplate(tmpl *template.Template, templateName, templateContent string) error {
 	extraTemplate := tmpl.New(templateName)
-	_, err := extraTemplate.Parse(templateContent)
+	if _, err := extraTemplate.Parse(templateContent); err != nil {
+		return fmt.Errorf("parse werf template %q: %w", templateName, err)
+	}
 
-	return err
+	return nil
 }
 
 func executeTemplate(tmpl *template.Template, name string, data any) (string, error) {
@@ -174,7 +176,7 @@ func funcMap(tmpl *template.Template) template.FuncMap {
 		m := map[string]any{}
 
 		if err := yaml.Unmarshal([]byte(str), &m); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode werf configuration: %w", err)
 		}
 
 		return m, nil
@@ -201,7 +203,7 @@ func funcMap(tmpl *template.Template) template.FuncMap {
 
 	funcMap["env"] = func(value any, args ...string) (string, error) {
 		if len(args) > 1 {
-			return "", fmt.Errorf("more than 1 optional argument prohibited")
+			return "", errors.New("more than 1 optional argument prohibited")
 		}
 
 		envVarName := fmt.Sprint(value)

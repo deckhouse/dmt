@@ -212,12 +212,12 @@ func appendStubFix(modulePath string, crd crdInfo) errors.AutofixFunc {
 func appendStub(path, group, resource string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("read RBAC declaration: %w", err)
 	}
 
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
-		return err
+		return fmt.Errorf("decode %s: %w", path, err)
 	}
 
 	if root.Kind != yaml.DocumentNode || len(root.Content) != 1 || root.Content[0].Kind != yaml.MappingNode {
@@ -261,16 +261,16 @@ func appendStub(path, group, resource string) error {
 	encoder.SetIndent(2)
 
 	if err := encoder.Encode(&root); err != nil {
-		return err
+		return fmt.Errorf("encode RBAC declaration: %w", err)
 	}
 
 	if err := encoder.Close(); err != nil {
-		return err
+		return fmt.Errorf("finish RBAC declaration: %w", err)
 	}
 
 	info, err := os.Stat(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("inspect RBAC declaration: %w", err)
 	}
 
 	return writeFileAtomic(path, buf.Bytes(), info.Mode().Perm())

@@ -84,13 +84,13 @@ func validateModule(path string, errorList *dmtErrors.LintRuleErrorsList) error 
 
 	moduleName := modules.GetModuleName(moduleYamlFile, chartYamlFile)
 	if moduleName == "" && chartYamlFile == nil {
-		err := fmt.Errorf("module `name` property is empty")
+		err := errors.New("module `name` property is empty")
 		errs = errors.Join(errs, err)
 		errorList.Errorf("%s", err.Error())
 	}
 
 	if moduleYamlFile == nil && chartYamlFile != nil && getNamespace(path) == "" {
-		err := fmt.Errorf("file Chart.yaml is present, but .namespace file is missing")
+		err := errors.New("file Chart.yaml is present, but .namespace file is missing")
 		errs = errors.Join(errs, err)
 		errorList.Errorf("%s", err.Error())
 	}
@@ -116,7 +116,7 @@ func validateOpenAPIDir(path string) error {
 	openAPIDir := filepath.Join(path, "openapi")
 	if _, err := os.Stat(openAPIDir); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("OpenAPI dir does not exist")
+			return errors.New("OpenAPI dir does not exist")
 		}
 
 		return fmt.Errorf("failed to access OpenAPI dir: %w", err)
@@ -126,7 +126,7 @@ func validateOpenAPIDir(path string) error {
 
 	if _, err := os.Stat(filepath.Join(openAPIDir, "values.yaml")); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			errs = errors.Join(errs, fmt.Errorf("OpenAPI dir does not contain values.yaml"))
+			errs = errors.Join(errs, errors.New("OpenAPI dir does not contain values.yaml"))
 		} else {
 			errs = errors.Join(errs, fmt.Errorf("failed to access OpenAPI values.yaml: %w", err))
 		}
@@ -134,7 +134,7 @@ func validateOpenAPIDir(path string) error {
 
 	if _, err := os.Stat(filepath.Join(openAPIDir, "config-values.yaml")); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			errs = errors.Join(errs, fmt.Errorf("OpenAPI dir does not contain config-values.yaml"))
+			errs = errors.Join(errs, errors.New("OpenAPI dir does not contain config-values.yaml"))
 		} else {
 			errs = errors.Join(errs, fmt.Errorf("failed to access OpenAPI config-values.yaml: %w", err))
 		}

@@ -39,7 +39,7 @@ var utf8bom = []byte{0xEF, 0xBB, 0xBF}
 func LoadModuleAsChart(moduleName, dir string) (*chart.Chart, error) {
 	topdir, err := filepath.Abs(dir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve chart directory %q: %w", dir, err)
 	}
 
 	// Just used for errors.
@@ -51,7 +51,7 @@ func LoadModuleAsChart(moduleName, dir string) (*chart.Chart, error) {
 	if _, err = os.Stat(ifile); err == nil {
 		r, err := ignore.ParseFile(ifile)
 		if err != nil {
-			return c, err
+			return c, fmt.Errorf("parse %s: %w", ifile, err)
 		}
 
 		rules = r
@@ -117,7 +117,6 @@ func LoadModuleAsChart(moduleName, dir string) (*chart.Chart, error) {
 		return nil
 	}
 
-	//nolint:gocritic // copypaste from helmv3
 	if err = Walk(topdir, walk); err != nil {
 		return c, err
 	}
@@ -129,5 +128,10 @@ func LoadModuleAsChart(moduleName, dir string) (*chart.Chart, error) {
 		})
 	}
 
-	return loader.LoadFiles(files)
+	loaded, err := loader.LoadFiles(files)
+	if err != nil {
+		return loaded, fmt.Errorf("load chart %q: %w", moduleName, err)
+	}
+
+	return loaded, nil
 }

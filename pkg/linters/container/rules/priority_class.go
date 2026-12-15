@@ -18,6 +18,7 @@ package rules
 
 import (
 	"context"
+	"fmt"
 
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -117,7 +118,11 @@ func getPriorityClass(object storage.StoreObject) (string, error) {
 		priorityClass = statefulset.Spec.Template.Spec.PriorityClassName
 	}
 
-	return priorityClass, err
+	if err != nil {
+		return priorityClass, fmt.Errorf("decode workload priority class: %w", err)
+	}
+
+	return priorityClass, nil
 }
 
 func validatePriorityClass(priorityClass string, object storage.StoreObject, errorList *errors.LintRuleErrorsList) {

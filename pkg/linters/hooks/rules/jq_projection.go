@@ -17,6 +17,7 @@ limitations under the License.
 package rules
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -27,10 +28,15 @@ import (
 
 func parseProjection(filter string) (*gojq.Query, error) {
 	if strings.TrimSpace(filter) == "" {
-		return nil, fmt.Errorf("expected a non-empty projection of the required fields")
+		return nil, errors.New("expected a non-empty projection of the required fields")
 	}
 
-	return gojq.Parse(filter)
+	query, err := gojq.Parse(filter)
+	if err != nil {
+		return nil, fmt.Errorf("parse jq projection: %w", err)
+	}
+
+	return query, nil
 }
 
 func validateQuery(q *gojq.Query, kind string, usage *snapshotUse) (source, error) {
@@ -40,7 +46,7 @@ func validateQuery(q *gojq.Query, kind string, usage *snapshotUse) (source, erro
 
 	code, err := gojq.Compile(q)
 	if err != nil {
-		return literal, err
+		return literal, fmt.Errorf("compile jq projection: %w", err)
 	}
 
 	input := resource
@@ -54,11 +60,11 @@ func validateQuery(q *gojq.Query, kind string, usage *snapshotUse) (source, erro
 	}
 
 	if result == dataMap {
-		return literal, fmt.Errorf("select the required .data keys instead of the entire map")
+		return literal, errors.New("select the required .data keys instead of the entire map")
 	}
 
 	if !result.allowed() {
-		return literal, fmt.Errorf("select explicit fields instead of a whole resource, metadata, data or status")
+		return literal, errors.New("select explicit fields instead of a whole resource, metadata, data or status")
 	}
 
 	var keep stableInputs
@@ -98,7 +104,7 @@ func (s source) include(child source) (source, error) {
 	case child == literal:
 		return s, nil
 	case !child.allowed():
-		return literal, fmt.Errorf("select individual fields from resource, metadata, data or status")
+		return literal, errors.New("select individual fields from resource, metadata, data or status")
 	case child == nodeLabels || s == nodeLabels:
 		return nodeLabels, nil
 	default:
@@ -134,7 +140,7 @@ func projection(q *gojq.Query, input source) (source, error) {
 	}
 
 	if len(q.Patterns) > 0 || len(q.FuncDefs) > 0 {
-		return literal, fmt.Errorf("cannot verify jq bindings or function definitions")
+		return literal, errors.New("cannot verify jq bindings or function definitions")
 	}
 
 	if q.Op == gojq.OpPipe {
@@ -160,14 +166,14 @@ func projection(q *gojq.Query, input source) (source, error) {
 
 	if q.Op != 0 {
 		if q.Op >= gojq.OpAssign {
-			return literal, fmt.Errorf("updates retain the input object")
+			return literal, errors.New("updates retain the input object")
 		}
 
 		return combine(input, q.Left, q.Right)
 	}
 
 	if q.Term == nil {
-		return literal, fmt.Errorf("expected a jq expression")
+		return literal, errors.New("expected a jq expression")
 	}
 
 	result, err := termSource(q.Term, input)
@@ -184,7 +190,7 @@ func projection(q *gojq.Query, input source) (source, error) {
 			}
 
 			if idx.Str != nil && idx.Str.Queries != nil {
-				return literal, fmt.Errorf("cannot verify interpolated index")
+				return literal, errors.New("cannot verify interpolated index")
 			}
 		}
 
@@ -232,7 +238,7 @@ func termSource(t *gojq.Term, input source) (source, error) {
 		return combine(input, &gojq.Query{Term: t.Unary.Term})
 	case gojq.TermTypeIf:
 		if t.If.Else == nil {
-			return literal, fmt.Errorf("jq if without else can retain the input")
+			return literal, errors.New("jq if without else can retain the input")
 		}
 
 		branches := []*gojq.Query{t.If.Cond, t.If.Then, t.If.Else}
@@ -342,7 +348,7 @@ func field(input source, name string) (source, error) {
 		return field(metadata, name)
 	case narrow, dataMap, nodeLabels, listEntry:
 		if name == "" {
-			return literal, fmt.Errorf("select a specific field with a static key")
+			return literal, errors.New("select a specific field with a static key")
 		}
 
 		return selected, nil
@@ -509,7 +515,7 @@ func objectProjection(obj *gojq.Object, input source, usage *snapshotUse) (sourc
 
 	for _, kv := range obj.KeyVals {
 		if kv.KeyQuery != nil || (kv.KeyString != nil && kv.KeyString.Queries != nil) {
-			return literal, fmt.Errorf("cannot verify dynamic object keys")
+			return literal, errors.New("cannot verify dynamic object keys")
 		}
 
 		var (
