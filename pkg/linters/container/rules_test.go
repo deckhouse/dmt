@@ -5,27 +5,98 @@ import (
 
 	"github.com/gojuno/minimock/v3"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/engine"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/yaml"
 
 	"github.com/deckhouse/dmt/internal/mocks"
+	"github.com/deckhouse/dmt/internal/set"
 	"github.com/deckhouse/dmt/internal/storage"
 	"github.com/deckhouse/dmt/pkg"
 	"github.com/deckhouse/dmt/pkg/errors"
+	"github.com/deckhouse/dmt/pkg/linters/container/rules"
 )
 
-// moduleWith returns a module whose storage holds exactly the given object, so
-// these tests can drive the linter through its real entry point.
 func moduleWith(t *testing.T, object storage.StoreObject) pkg.Module {
+	t.Helper()
+
+	return moduleWithStorage(t, map[storage.ResourceIndex]storage.StoreObject{
+		{Kind: object.Unstructured.GetKind(), Name: object.Unstructured.GetName()}: object,
+	})
+}
+
+func moduleWithStorage(t *testing.T, objects map[storage.ResourceIndex]storage.StoreObject) *mocks.ModuleMock {
 	t.Helper()
 
 	m := mocks.NewModuleMock(minimock.NewController(t))
 	m.GetNameMock.Return("test-module")
 	m.GetPathMock.Return("")
-	m.GetStorageMock.Return(map[storage.ResourceIndex]storage.StoreObject{
-		{Kind: object.Unstructured.GetKind(), Name: object.Unstructured.GetName()}: object,
-	})
+	m.GetChartMock.Optional().Return(nil)
+	m.GetStorageMock.Return(objects)
 
 	return m
+}
+
+func TestContainerLint_RenderedIngressAPIVersion(t *testing.T) {
+	const (
+		path   = "templates/ingress.yaml"
+		source = `{{ if .Values.legacy }}
+apiVersion: extensions/v1beta1
+kind: Ingress
+metadata: {name: web}
+{{ else }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: web}
+{{ end }}
+`
+	)
+
+	for _, tc := range []struct {
+		name, version string
+		legacy        bool
+	}{
+		{"current Ingress", "networking.k8s.io/v1", false},
+		{"legacy Ingress", "extensions/v1beta1", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &chart.Chart{Metadata: &chart.Metadata{Name: "test-module"}, Templates: []*chart.File{{Name: path, Data: []byte(source)}}}
+			values, err := chartutil.ToRenderValues(c, map[string]any{"legacy": tc.legacy}, chartutil.ReleaseOptions{}, chartutil.DefaultCapabilities)
+			require.NoError(t, err)
+			rendered, err := engine.Render(c, values)
+			require.NoError(t, err)
+
+			doc := []byte(rendered[c.Name()+"/"+path])
+
+			var obj map[string]any
+			require.NoError(t, yaml.Unmarshal(doc, &obj))
+
+			store := storage.NewUnstructuredObjectStore()
+			require.NoError(t, store.Put(path, path, obj, doc))
+			ingress := store.Get(storage.ResourceIndex{Kind: "Ingress", Name: "web"})
+			require.Equal(t, tc.version, ingress.Unstructured.GetAPIVersion())
+
+			m := moduleWithStorage(t, store.Storage)
+			m.GetChartMock.Return(c)
+
+			errs := errors.NewLintRuleErrorsList()
+			New(&pkg.ContainerLinterConfig{}, set.New(rules.APIVersionRuleName), m, errs).Lint(t.Context())
+			found := errs.GetErrors()
+
+			if !tc.legacy {
+				require.Empty(t, found, "the unrendered Ingress must not produce a finding")
+				return
+			}
+
+			require.Len(t, found, 1)
+			require.Equal(t, path, found[0].FilePath)
+			require.Equal(t, ingress.Identity(), found[0].ObjectID)
+			require.Contains(t, found[0].Text, `wanted "networking.k8s.io/v1"`)
+		})
+	}
 }
 
 func TestContainerLint_NoContainers(t *testing.T) {

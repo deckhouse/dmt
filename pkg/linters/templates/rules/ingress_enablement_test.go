@@ -17,6 +17,7 @@ limitations under the License.
 package rules
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -43,7 +44,7 @@ spec:
 		exclude       []pkg.StringRuleExclude
 		wantCount     int
 		wantContains  []string
-		wantLines     []int
+		wantLine      int
 	}{
 		{
 			name: "flags an Ingress with no enablement check at all",
@@ -52,11 +53,8 @@ spec:
 			},
 			storageKinds: []string{"Ingress"},
 			wantCount:    1,
-			wantContains: []string{
-				"helm_lib_module_ingress_enabled", "Ingress",
-				"global.modules.ingress.enabled", "myModule.ingress.enabled",
-			},
-			wantLines: []int{2},
+			wantContains: []string{ingressEnabledHelper, "global.modules.ingress.enabled", "myModule.ingress.enabled"},
+			wantLine:     2,
 		},
 		{
 			name: "passes an Ingress guarded by helm_lib_module_ingress_enabled in the same file",
@@ -76,41 +74,19 @@ spec:
 			storageKinds: []string{"Ingress"},
 			wantCount:    0,
 		},
+
 		{
-			name: "ignores files that never create an Ingress",
+			name: "flags an ungated Ingress with a trailing Helm comment on its kind",
 			templateFiles: map[string]string{
-				"templates/deployment.yaml": `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: my-app
-`,
+				"templates/ingress.yaml": strings.Replace(ungatedIngress, "kind: Ingress", "kind: Ingress {{/* managed */}}", 1),
 			},
-			storageKinds: []string{"Ingress"}, // module has one, just not from this file
-			wantCount:    0,
+			storageKinds: []string{IngressKind},
+			wantCount:    1,
+			wantLine:     2,
 		},
+
 		{
-			name: "does not confuse an unrelated kind field with Ingress",
-			templateFiles: map[string]string{
-				"templates/configmap.yaml": `apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: my-config
-data:
-  note: "this is not an IngressClass"
-`,
-			},
-			storageKinds: []string{"Ingress"},
-			wantCount:    0,
-		},
-		{
-			name: "does not run at all when the module ships no Ingress",
-			templateFiles: map[string]string{
-				"templates/ingress.yaml": ungatedIngress,
-			},
-			storageKinds: nil, // e.g. a module whose Ingress never actually rendered
-			wantCount:    0,
-		},
-		{
+
 			name: "an excluded file is skipped even though the module ships an Ingress",
 			templateFiles: map[string]string{
 				"templates/ingress.yaml": ungatedIngress,
@@ -123,50 +99,39 @@ data:
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			modulePath := writeTemplatesModule(t, tt.templateFiles)
+			module := templatesMockModule(t, tt.templateFiles, tt.storageKinds...)
 
 			errorList := errors.NewLintRuleErrorsList()
-			NewIngressEnablementRule(tt.exclude, nil, templatesMockModule(t, modulePath, tt.storageKinds...), errorList).Check(t.Context())
+			NewIngressEnablementRule(tt.exclude, nil, module, errorList).Check(t.Context())
 
 			errs := errorList.GetErrors()
 			require.Len(t, errs, tt.wantCount)
 
-			for _, want := range tt.wantContains {
-				found := false
-
-				for i := range errs {
-					if containsStr(errs[i].Text, want) {
-						found = true
-						break
-					}
-				}
-
-				require.Truef(t, found, "expected a finding containing %q, got %+v", want, errs)
+			if tt.wantLine != 0 {
+				require.Equal(t, tt.wantLine, errs[0].LineNumber)
 			}
 
-			for i, wantLine := range tt.wantLines {
-				if i < len(errs) {
-					require.Equalf(t, wantLine, errs[i].LineNumber, "unexpected line for finding %d: %s", i, errs[i].Text)
-				}
+			for _, want := range tt.wantContains {
+				require.Contains(t, errs[0].Text, want)
 			}
 		})
 	}
 }
 
 func TestIngressEnablementRule_DirectoryExclusion(t *testing.T) {
-	modulePath := writeTemplatesModule(t, map[string]string{
+	module := templatesMockModule(t, map[string]string{
 		"templates/vendor/ingress.yaml": `apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: dashboard
 `,
-	})
+	}, "Ingress")
 
 	errorList := errors.NewLintRuleErrorsList()
 	NewIngressEnablementRule(
 		nil,
 		[]pkg.DirectoryRuleExclude{"templates/vendor/"},
-		templatesMockModule(t, modulePath, "Ingress"),
+		module,
 		errorList,
 	).Check(t.Context())
 

@@ -4,7 +4,7 @@
 
 The **Templates Linter** validates Helm templates in Deckhouse modules to ensure they follow best practices for high availability, security, monitoring, and resource management. This linter checks pod controllers, services, monitoring configurations, and network resources to maintain consistent quality and operational reliability across all modules.
 
-Proper template validation prevents runtime issues, ensures applications are production-ready with appropriate resource limits and disruption budgets, and maintains consistent monitoring and security practices throughout the platform.
+The Ingress snippet, enablement, deprecated annotation, and certificate reuse rules inspect the loaded chart’s `.yaml`, `.yml`, and `.tpl` templates before Helm evaluates their conditionals. A manifest hidden by the lint render is still visible in that source. Files excluded by `.helmignore` or Helm’s default rules are not in the chart, so they neither trigger findings nor satisfy requirements.
 
 ## Rules
 
@@ -32,8 +32,8 @@ Proper template validation prevents runtime issues, ensures applications are pro
 | [schema-validation](#schema-validation) | Strictly decodes every rendered standard Kubernetes resource against its API type | ✅ | enabled |
 | [deprecated-httproute-annotations](#deprecated-httproute-annotations) | Flags deprecated annotation keys (e.g. `alb.network.deckhouse.io/response-headers-to-add`) | ✅ | enabled |
 | [documentation-links](#documentation-links) | Flags links to the public documentation site (`deckhouse.io`/`deckhouse.ru`) in alerts and dashboards instead of the in-cluster documentation | ✅ | enabled (warn) |
-| [ingress-enablement](#ingress-enablement) | Requires Ingress creation to be gated by `helm_lib_module_ingress_enabled` | ✅ | enabled |
-| [gateway-enablement](#gateway-enablement) | Requires HTTPRoute/ListenerSet creation to be gated by `helm_lib_module_gateway_enabled` | ✅ | enabled |
+| [ingress-enablement](#ingress-enablement) | Flags Ingress templates that do not mention `helm_lib_module_ingress_enabled` | ✅ | enabled |
+| [gateway-enablement](#gateway-enablement) | Flags HTTPRoute and ListenerSet templates that do not mention `helm_lib_module_gateway_enabled` | ✅ | enabled |
 | [https-certificate-reuse](#https-certificate-reuse) | Requires a custom certificate to be copied once and reused by Ingress and Gateway API via `helm_lib_module_https_secret_name`'s plain and two-prefix forms | ✅ | enabled |
 | [listenerset-redirect](#listenerset-redirect) | Requires every ListenerSet host served over HTTPS to also have an HTTP (port 80) listener for the HTTP→HTTPS redirect | ✅ | enabled |
 | [httproute-redirect](#httproute-redirect) | Requires every ListenerSet HTTP (port 80) redirect section to be backed by an HTTPRoute that redirects it to HTTPS | ✅ | enabled |
@@ -911,6 +911,12 @@ Helm conditional that calls
 `helm_lib_module_ingress_nginx_annotations_version_ge` with version `1.3.0` or
 higher. The helper is available since lib_helm v1.72.30.
 
+Use the version that introduced the replacement annotation. For example,
+`nginx.ingress.kubernetes.io/conditional-redirect` needs a `1.3.1` guard with
+snippets in the `else` branch for older controllers. Replacements available in
+`1.3.0` can keep their existing guard. DMT checks for a version guard; it does
+not verify the version required by each replacement annotation.
+
 The rule does not inspect the snippet directives or suggest replacements for
 them. See the [ingress-nginx FAQ](https://deckhouse.io/modules/ingress-nginx/alpha/faq.html#additional-ingress-annotations)
 for the supported annotations.
@@ -928,7 +934,8 @@ than or equal to `1.3.0`, for example:
 
    A conditional that uses the helper in a negated form or a snippet placed in
    its `else` branch is accepted as well.
-2. An unguarded snippet annotation produces an error that points to the
+2. The check reads the module's own loaded templates, including branches skipped by the lint render. It checks literal snippet keys in Ingress documents. A file whose only output is a direct `include` or `template` call with the original context can also be checked against its module-owned Ingress definition. The rule does not trace helper-generated annotation maps or indirect manifest output. To verify those, render with `global.discovery.ingressNginxAnnotationsVersion` below and at the version required by the replacement and check which annotations are emitted.
+3. An unguarded snippet annotation produces an error that points to the
    replacement documentation.
 
 **Why it matters:**
@@ -983,9 +990,9 @@ metadata:
   name: dashboard
   namespace: d8-my-module
   annotations:
-{{- if include "helm_lib_module_ingress_nginx_annotations_version_ge" (list $ "1.3.0") }}
+{{- if not (include "helm_lib_module_ingress_nginx_annotations_version_ge" (list $ "1.3.0")) }}
     nginx.ingress.kubernetes.io/configuration-snippet: |
-      # Additional custom configuration if needed
+      # Additional custom configuration for the legacy controller
       proxy_set_header X-Custom-Header "value";
 {{- end }}
 spec:
@@ -1002,9 +1009,7 @@ spec:
                   name: http
 ```
 
-This satisfies the snippet guard. The version can be any value greater than or
-equal to `1.3.0`; the snippet may also live in the `else` branch of the same
-conditional.
+Use the legacy branch for the snippet: either negate the helper as above or put it in the `else` branch of a positive version check. DMT recognizes the surrounding version check; it does not prove that the snippet is emitted only in the legacy render.
 
 ✅ **Ingress without snippet annotations:**
 
@@ -1051,9 +1056,9 @@ linters-settings:
           - templates/legacy
 ```
 
-`ingress` matches rendered objects by `kind`/`name`. `ingress-paths.files`
-matches module-relative file paths exactly, and `ingress-paths.directories`
-excludes every file under a module-relative directory.
+`ingress` excludes individual `---`-delimited Ingress documents, not their siblings. A literal `metadata.name` (including `{{ .Chart.Name }}`) can match even without a render. If branches declare different names, a snippet shared by those branches is checked unless all names are excluded. A snippet confined to an excluded name's branch is skipped. For a dynamic name, an excluded rendered name counts only when it can be attributed unambiguously to that document; ambiguous documents stay in scope. Helm guards can span document boundaries.
+
+Use `ingress-paths.files` to skip an exact module-relative path or `ingress-paths.directories` to skip a directory tree.
 
 ---
 
@@ -1071,17 +1076,19 @@ The rule enforces the migration contract:
 
 **What it checks:**
 
-For each `Ingress` object in the module templates:
+For each rendered `Ingress`:
 
-1. The Ingress has an `app` label.
-2. An `HTTPRoute` with the same `app` label value exists in the module templates.
-3. The HTTPRoute's `spec.parentRefs` references at least one `ListenerSet` that is also present in the module templates.
+1. The Ingress has a nonempty `app` label.
+2. At least one rendered `HTTPRoute` has the same `app` label value.
+3. At least one matching HTTPRoute has a `spec.parentRefs` entry naming a rendered `ListenerSet` in the referenced namespace. An omitted reference namespace inherits the route namespace, and an omitted object namespace defaults to the release namespace. An explicit reference namespace must be a nonempty string and can target a ListenerSet outside the route's namespace. The rule accepts references without `kind` or `group` by Deckhouse convention; when supplied, they must identify a Gateway API `ListenerSet`.
+
+All three objects must be present in the same render. This checks labels and references, not routing equivalence or whether the controller accepts the attachment. Unrendered branches are unverified; use `--values-file` to select the configuration you want to check.
 
 **Why it matters:**
 
 - Modules that expose services only through Ingress-Nginx will stop working the moment that controller is removed from a cluster.
 - Shipping both resources in parallel keeps the module functional on Ingress-Nginx clusters today and on Gateway-API-only clusters tomorrow — with zero additional effort at migration time.
-- The ListenerSet requirement guarantees the HTTPRoute is actually connected to a gateway and not left dangling.
+- Checking the reference catches a route that points to a ListenerSet the module did not render.
 
 **Examples:**
 
@@ -2240,13 +2247,13 @@ linters-settings:
 
 A hardcoded issuer such as `{{ printf "letsencrypt-gateway-%s" $moduleGateway.name }}` or `letsencrypt` locks the module to letsencrypt: a cluster that configures another ClusterIssuer (a DNS-01 one, a corporate CA, etc.) still gets letsencrypt certificates. Only the built-in letsencrypt issuers need the `-gateway-<gateway name>` suffix for Gateway API, so the suffix must be added conditionally — which is what the lib_helm helper does.
 
-The rule scans the raw text of the templates rather than the rendered manifests: Certificates are usually wrapped in Helm conditionals (HTTPS mode, Ingress or Gateway API enabled) that the default lint values do not satisfy, so most of them never reach the rendered output.
+This is a source check. A rendered `letsencrypt` issuer is not itself a violation: a configurable helper can resolve to it by default. The scan can also flag a literal pin in a conditional Certificate that the default lint render does not emit. It does not prove that a template honors every issuer override; render with a custom issuer to verify that behavior.
 
 **What it checks:**
 
-1. Template files under `templates/` (`.yaml`, `.yml`, `.tpl`), including Certificates under Helm conditionals and in `define` blocks
+1. The module's own loaded files under `templates/` (`.yaml`, `.yml`, `.tpl`), including Certificates under Helm conditionals and in `define` blocks. Helm-ignored files and dependency templates are out of scope.
 2. Every YAML document with `kind: Certificate`
-3. Every `issuerRef.name` value (all branches of a conditional inside `issuerRef`, and an inline `issuerRef: {...}`) must not contain `letsencrypt`
+3. A `letsencrypt` literal in any `issuerRef.name` output branch is reported, including in an inline `issuerRef: {...}`. A literal used only in a Helm condition is not issuer output.
 4. A value that uses a template variable (`{{ $issuerName }}`) is resolved through the variable's assignments earlier in the same file, following variable-to-variable assignments; an assignment with a `letsencrypt` literal on its right-hand side is reported. Comparisons such as `eq $issuerName "letsencrypt"` are not assignments and are allowed
 5. Helm comments (`{{/* ... */}}`) and YAML comments are ignored
 
@@ -2950,16 +2957,9 @@ their own namespaces, but module templates cannot rely on that.
 
 **Solutions:**
 
-1. **Guard the snippet with the ingress-nginx annotations version switch**
-   (requires lib_helm v1.72.30+):
-
-   ```yaml
-   annotations:
-   {{- if include "helm_lib_module_ingress_nginx_annotations_version_ge" (list $ "1.3.0") }}
-       nginx.ingress.kubernetes.io/configuration-snippet: |
-         # legacy directives
-   {{- end }}
-   ```
+1. **Keep the snippet only in the legacy fallback.** Follow the
+   [version-guard example](#ingress-rules) and use the minimum controller
+   version that supports the replacement annotation.
 
 2. **Migrate the snippet directives to the supported annotations or other
    Kubernetes resources, then remove the snippet annotation.** Guarding the
@@ -3244,20 +3244,19 @@ templates.
 
 **Description:**
 
-Scans all template files (`.yaml`, `.yml`, `.tpl`) for a small built-in list of
-banned annotation keys and reports every occurrence, together with a concrete
-workaround snippet for the replacement. Today the list has one entry:
+Flags a small built-in list of deprecated annotation keys and suggests a
+replacement. Today the list has one entry:
 `alb.network.deckhouse.io/response-headers-to-add`, deprecated in favor of the
 native Gateway API `ResponseHeaderModifier` HTTPRoute filter.
 
 **What it checks:**
 
-1. Only runs when the module actually renders an `Ingress`, `HTTPRoute`, or
-   `ListenerSet` — every banned annotation is specific to those resources, so a
-   module with none of them is skipped entirely
-2. All files in the `templates/` directory
-3. Presence of a banned annotation key, as plain text — it does not matter
-   whether the key appears as a YAML annotation or inside a Helm expression
+An `Ingress`, `HTTPRoute`, or `ListenerSet` must render before this rule runs. It then checks two things:
+
+- The module's own loaded `.yaml`, `.yml`, and `.tpl` files under `templates/` for literal occurrences, including in Helm expressions or branches not taken by the render. Dependency templates are not scanned as source.
+- `metadata.annotations` on rendered Ingresses, HTTPRoutes, and ListenerSets, including resources from dependencies. This catches keys supplied through values or helpers. If the same key was already reported in that file's source, DMT keeps the source location instead of adding a rendered finding.
+
+File and directory exclusions apply to both checks.
 
 **Why it matters:**
 
@@ -3455,35 +3454,21 @@ other module's can: via `global.modules.ingress.enabled` or the module's own
 
 **Description:**
 
-Scans every template file that emits a `kind: Ingress` manifest and reports the
-ones that never reference `helm_lib_module_ingress_enabled` — the shared
-`helm_lib` helper that checks the module override first, then the global
-setting, defaulting to enabled when neither is set — anywhere in the same
-file.
+Scans raw templates for a literal top-level Ingress kind and checks for
+`helm_lib_module_ingress_enabled`. The helper checks the
+module override first, then the global setting, and defaults to enabled.
 
 **What it checks:**
 
-1. Only runs when the module actually renders an `Ingress`: a module with none
-   has nothing for this check to say
-2. Every file in `templates/` whose rendered output would contain
-   `kind: Ingress`
-3. That the same file also references `helm_lib_module_ingress_enabled`
+Once an Ingress renders, DMT checks the module's own loaded templates for files declaring a literal top-level `kind: Ingress` without a mention of the helper. Helm comments are ignored. A file's declaration can be in a branch that did not render, but a hidden Ingress alone does not activate the rule.
 
-**This is a same-file, textual heuristic, not a template-scope analysis.** It
-does not verify that the helper actually gates the specific manifest it
-found — only that both the `kind: Ingress` line and the helper name appear
-somewhere in the same file. In every module observed so far the guard and the
-manifest it protects live in the same file (`{{- if eq (include
-"helm_lib_module_ingress_enabled" .) "true" }}` wrapping the whole
-document), so this catches the case that actually matters — an Ingress with no
-enablement check at all — without needing a real Helm control-flow parser.
+This is a same-file source check, not proof that the helper result controls the manifest. It does not follow guards in other files or resolve dynamic kinds. To verify the behavior, render the chart with the setting enabled and disabled and check that the Ingress appears only when enabled.
 
 **Why it matters:**
 
-An Ingress that never checks the shared helper renders unconditionally: it
-cannot be disabled by an operator who sets `ingress.enabled: false` at either
-the global or the module level, and every module is expected to honor that
-knob the same way.
+Without an enablement guard, an Ingress can still render when the operator sets
+`ingress.enabled: false`. The shared helper is how modules honor that setting
+consistently.
 
 **Examples:**
 
@@ -3503,7 +3488,7 @@ spec:
 
 **Error:**
 ```
-Error: File creates a Ingress object but never checks "helm_lib_module_ingress_enabled", so its creation cannot be controlled via global.modules.ingress.enabled or myModule.ingress.enabled. Guard the manifest with {{- if eq (include "helm_lib_module_ingress_enabled" .) "true" }} ... {{- end }} (requires lib_helm v1.72.21+) so it can be disabled the same way every other module's Ingress does.
+Error: Template declares Ingress without mentioning "helm_lib_module_ingress_enabled". Use the shared helper to honor global.modules.ingress.enabled or myModule.ingress.enabled: {{- if eq (include "helm_lib_module_ingress_enabled" .) "true" }} ... {{- end }} (requires lib_helm v1.72.21+).
 ```
 
 The exact `.Values` path named in the finding is computed from the module's own
@@ -3551,22 +3536,14 @@ ensures HTTPRoute and ListenerSet creation can be turned off via
 
 **Description:**
 
-Scans every template file that emits a `kind: HTTPRoute` or `kind:
-ListenerSet` manifest and reports the ones that never reference
-`helm_lib_module_gateway_enabled` — the shared helper that requires both an
-enabled flag and a resolvable Gateway (module, then global, then
-`global.discovery.gatewayAPIDefaultGateway`) — anywhere in the same file.
+Scans raw templates for a literal top-level HTTPRoute or ListenerSet kind
+and checks for `helm_lib_module_gateway_enabled`.
+The helper requires both an enabled flag and a resolvable Gateway (module,
+then global, then `global.discovery.gatewayAPIDefaultGateway`).
 
 **What it checks:**
 
-1. Only runs when the module actually renders an `HTTPRoute` or `ListenerSet`:
-   a module with neither has nothing for this check to say
-2. Every file in `templates/` whose rendered output would contain
-   `kind: HTTPRoute` or `kind: ListenerSet`
-3. That the same file also references `helm_lib_module_gateway_enabled`
-
-Same same-file heuristic and trade-off as `ingress-enablement` — see that
-rule's description for the reasoning.
+Once an HTTPRoute or ListenerSet renders, DMT flags module-owned template files with either literal top-level kind and no mention of the helper. As with [ingress-enablement](#ingress-enablement), this does not prove that the helper guards the manifest, and it cannot verify that a Gateway resolves. Render with Gateway API enabled and disabled, and keep a resolvable Gateway in the enabled configuration.
 
 **Why it matters:**
 
@@ -3594,7 +3571,7 @@ spec:
 
 **Error:**
 ```
-Error: File creates a Gateway API (HTTPRoute/ListenerSet) object but never checks "helm_lib_module_gateway_enabled", so its creation cannot be controlled via global.modules.gatewayAPI.enabled or myModule.gatewayAPI.enabled, with a Gateway resolvable via global.discovery.gatewayAPIDefaultGateway, global.modules.gatewayAPI.gateway, or myModule.gatewayAPI.gateway. Guard the manifest with {{- if eq (include "helm_lib_module_gateway_enabled" .) "true" }} ... {{- end }} (requires lib_helm v1.72.21+) so it can be disabled the same way every other module's Gateway API (HTTPRoute/ListenerSet) does.
+Error: Template declares Gateway API (HTTPRoute/ListenerSet) without mentioning "helm_lib_module_gateway_enabled". Use the shared helper to honor global.modules.gatewayAPI.enabled or myModule.gatewayAPI.enabled, with a Gateway resolvable via global.discovery.gatewayAPIDefaultGateway, global.modules.gatewayAPI.gateway, or myModule.gatewayAPI.gateway: {{- if eq (include "helm_lib_module_gateway_enabled" .) "true" }} ... {{- end }} (requires lib_helm v1.72.21+).
 ```
 
 As with `ingress-enablement`, the `.Values` paths named in the finding are
@@ -3654,12 +3631,7 @@ linters-settings:
 > **v1.72.21 or newer** — the two-prefix form of `helm_lib_module_https_secret_name`
 > was only added in that release.
 
-**Purpose:** Ensures a module that serves the same certificate over both
-Ingress and Gateway API copies its `CustomCertificate`-mode certificate
-exactly once, and that both flows reuse that one copy via
-`helm_lib_module_https_secret_name` — Ingress with the plain, one-prefix
-form, HTTPRoute/ListenerSet with the two-prefix form, linking back to the
-exact same base prefix.
+**Purpose:** Share one `CustomCertificate` secret when Ingress and Gateway API render together, while keeping a copy available in every branch that needs it.
 
 **Description:**
 
@@ -3669,72 +3641,19 @@ In `CertManager` mode it resolves to `gateway-prefix`'s own secret — Gateway
 API needs its own `cert-manager` `Certificate`, validated through a separate
 `ClusterIssuer`. In `CustomCertificate` mode it ignores the override and
 resolves to `base-prefix`'s secret instead, since custom certificate data is
-the same regardless of which resource consumes it. That is the entire point
-of the two-prefix form: a module using it never needs a second
-`CustomCertificate` copy for its Gateway API flow.
+the same regardless of which resource consumes it.
 
-This rule scans every template file for `helm_lib_module_https_copy_custom_certificate`
-calls (which actually create a `CustomCertificate`-mode `Secret`) and for
-`helm_lib_module_https_secret_name` calls, classifying each
-`helm_lib_module_https_secret_name` call by the kind(s) declared in its own
-YAML document — a file is split on `---` separators first, since one file
-commonly bundles a `HTTPRoute`/`ListenerSet` alongside the cert-manager
-`Certificate` that feeds it. A call inside a `kind: Certificate` document is
-excluded entirely: a `Certificate`'s own `secretName` always uses the plain
-form to declare a new target secret for cert-manager to populate, which
-isn't a manifest "reusing" a shared secret. Otherwise a call counts as an
-`Ingress` or Gateway API reference if its own document declares `kind:
-Ingress` or `kind: HTTPRoute`/`kind: ListenerSet` respectively. It reports,
-deduplicated by location:
-
-1. A secret prefix copied by more than one
-   `helm_lib_module_https_copy_custom_certificate` call
-2. An `Ingress`-file reference using the two-prefix form — Ingress never
-   needs a Gateway-API-specific override
-3. A `HTTPRoute`/`ListenerSet`-file reference using the plain one-prefix
-   form — without the override argument, that manifest names its own,
-   independent secret instead of reusing the Ingress flow's
-4. A two-prefix form's override prefix that is *also* independently copied
-5. Two copied prefixes follow the `<stem>-ingress-tls` / `<stem>-httproute-tls`
-   naming convention for the same stem (e.g. `istio-ingress-tls` and
-   `istio-httproute-tls`) — unlike checks 1-4, this one fires purely from the
-   `helm_lib_module_https_copy_custom_certificate` calls themselves, so it
-   also catches a module that copies both variants but hasn't wired up (or
-   has wired up incorrectly) either flow's reference to
-   `helm_lib_module_https_secret_name` at all. It runs last and only adds a
-   finding at a location none of checks 1-4 already reported.
+The rule runs only when an Ingress and an HTTPRoute or ListenerSet both render. It checks direct helper calls in the module's own loaded templates. It looks for literal prefixes and, for copies, literal namespaces. When the YAML structure is readable without evaluating Helm output, the rule checks direct TLS reference calls in flow mappings, on continuation lines, and in simple `if`/`else` alternatives. The alternatives can select a TLS value or declare two manifests of the same kind. Otherwise it keeps the inline `name` or `secretName` check for documents with one recognizable kind. A `Certificate` document is not a consumer: its `secretName` names cert-manager's output.
 
 **What it checks:**
 
-1. Only runs when the module renders both an `Ingress` and a
-   `HTTPRoute`/`ListenerSet`: reuse across flows is only possible when both
-   exist
-2. Every file in `templates/` for calls to
-   `helm_lib_module_https_copy_custom_certificate` and
-   `helm_lib_module_https_secret_name`
-3. Whether the five conditions above hold, as described
+1. Two direct copies use the same prefix and literal namespace.
+2. An Ingress reference uses the two-prefix form instead of the plain form.
+3. An HTTPRoute or ListenerSet reference uses the plain form instead of the two-prefix form.
+4. A Gateway API override prefix in a two-prefix reference is also copied. Verify that no other consumer needs the copy before removing it.
+5. Copies of `<stem>-ingress-tls` and `<stem>-httproute-tls` use the same literal namespace. This names a possible duplicate, even without references.
 
-**This is a textual, whole-module heuristic**, not a value-flow analysis: it
-only recognizes prefixes passed as string literals, and classifies a
-`helm_lib_module_https_secret_name` call by the resource kind(s) declared in
-its own `---`-delimited document (not by full YAML parsing, so a document
-with more than one `kind:` line, however unusual, is classified by whichever
-kinds match). A module that legitimately copies more than one certificate for
-unrelated services — each with its own prefix, referenced consistently by
-that service's own Ingress and Gateway API manifests — is not flagged by
-checks 1-4, since those are scoped to whether a given prefix's *own*
-consumers use it correctly, not to how many distinct prefixes exist in the
-module. The rule deliberately does not check that a `HTTPRoute`/`ListenerSet`
-link's base prefix is also referenced by some `Ingress` file in the module:
-that produced false positives when a module's Ingress and Gateway API
-manifests for the same certificate live in separate directories the rule
-doesn't otherwise correlate. Check 5 is a narrower exception: it relies on
-the `<stem>-ingress-tls` / `<stem>-httproute-tls` naming convention rather
-than any reference, so a module that names two genuinely unrelated
-certificates with that same convention (e.g. `auth-ingress-tls` and
-`auth-httproute-tls` for two unrelated purposes) would be a false positive in
-principle — in practice this convention is used consistently for the paired
-case throughout the module ecosystem.
+The rule skips recognizable opposite arms in the same file unless an enclosing `range` can run them on different iterations. A `range` body and its own `else` are still exclusive within one execution of that range. The rule does not evaluate values, follow wrappers or variable bindings, or determine whether guards across files can coexist. It ignores helper definitions and calls used as data, such as checksum inputs. Verify computed names and actual Secret availability with explicit `CustomCertificate` and `CertManager` renders.
 
 **Why it matters:**
 
@@ -3778,12 +3697,7 @@ spec:
 Error: HTTPRoute/ListenerSet references its TLS secret with the plain form of helm_lib_module_https_secret_name (list . "my-module-httproute-tls"). It is recommended to use the extended form instead (list . "<ingress-secret-prefix>" "my-module-httproute-tls"), which allows reusing the custom certificate secret in case CustomCertificate mode is enabled.
 ```
 
-Copying the override prefix as well (rather than fixing the reference) is
-flagged too, once the reference is corrected to link back to it:
-
-```
-Error: File copies a custom certificate under secret prefix "my-module-httproute-tls", but "my-module-httproute-tls" is only meant to be the Gateway-API-specific override in the two-prefix form of helm_lib_module_https_secret_name (list . "my-module-ingress-tls" "my-module-httproute-tls"), found in templates/httproute.yaml:8. Under CustomCertificate mode both the Ingress and Gateway API flows already resolve to "my-module-ingress-tls"'s copy, so copying one under "my-module-httproute-tls" too is a duplicate — remove this helm_lib_module_https_copy_custom_certificate call and let the two-prefix form share "my-module-ingress-tls"'s certificate.
-```
+With the two-prefix reference, the two unconditional copies above would still be flagged: both flows can use the base secret. If the base copy is conditional, make it available wherever the shared secret is consumed before removing a copy.
 
 ❌ **Incorrect** (check 5) - both copies exist, but neither flow's manifest
 references `helm_lib_module_https_secret_name` at all yet (or does so
@@ -3799,10 +3713,7 @@ incorrectly elsewhere) — this is caught from the copy calls alone:
 {{ end }}
 ```
 
-**Error:**
-```
-Error: File copies a custom certificate under secret prefix "istio-httproute-tls", which by naming convention is the Gateway API/HTTPRoute variant of "istio-ingress-tls" — also copied via helm_lib_module_https_copy_custom_certificate, in templates/custom-certificate.yaml:1. Copy the certificate once, under "istio-ingress-tls", and reference it from the Gateway API flow with the two-prefix form of helm_lib_module_https_secret_name (list . "istio-ingress-tls" "istio-httproute-tls") instead of copying it separately.
-```
+The base copy is unconditional, so both copies exist whenever `$moduleGateway` is set.
 
 ✅ **Correct** - copying the certificate once and sharing it:
 
@@ -3844,6 +3755,8 @@ linters-settings:
 **What it checks:**
 
 For every `ListenerSet` rendered by the module, each hostname that has at least one `HTTPS` listener must also have an `HTTP` listener on port `80` for the same hostname.
+
+DMT reports a missing HTTP listener once per hostname per ListenerSet. It only checks listeners present in the rendered manifest; listeners not emitted by that render are unverified. Run lint with a `--values-file` that enables the configuration you want to check.
 
 **Why this matters:**
 
@@ -3920,12 +3833,15 @@ linters-settings:
 
 **What it checks:**
 
-For every `ListenerSet` HTTP (port 80) listener whose hostname is also served over HTTPS (a redirect section), there must be an `HTTPRoute` that:
+For every rendered `ListenerSet` HTTP (port 80) listener whose hostname is also served over HTTPS (a redirect section), there must be an `HTTPRoute` in the same render that:
 
-1. has a `spec.parentRefs` entry targeting that `ListenerSet` and its `sectionName`, and
-2. has a rule with a `RequestRedirect` filter to HTTPS (`scheme: https`, or `port: 443`).
+1. Has a `spec.parentRefs[]` entry targeting the ListenerSet by name, namespace, and `sectionName`. The namespace, kind, and group follow the same rules as in [httproute-rules](#httproute-rules).
+2. Has a hostname that overlaps the listener hostname, including wildcard matches. Omitting `spec.hostnames` leaves the route unrestricted by hostname.
+3. Has a `spec.rules[].filters[]` entry with `type: RequestRedirect` and **that same filter's** `requestRedirect.scheme: https`. A scheme in another filter, rule, or unrelated field does not count. `port: 443` alone preserves the incoming HTTP scheme.
 
-Hostnames served over plain HTTP only are not redirect sections and need no redirecting HTTPRoute.
+This does not verify that all paths redirect. Hostnames served over plain HTTP only are not redirect sections and need no redirecting HTTPRoute.
+
+This rule only checks the rendered manifests. Listener or route branches not emitted by a render are unverified. Run lint with a `--values-file` that enables the configuration you want to check.
 
 ❌ **Incorrect** — a redirect section with no HTTPRoute redirecting it:
 

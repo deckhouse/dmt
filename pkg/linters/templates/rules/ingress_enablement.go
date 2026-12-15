@@ -61,33 +61,19 @@ func NewIngressEnablementRule(excludeFileRules []pkg.StringRuleExclude,
 
 var _ pkg.Rule = (*IngressEnablementRule)(nil)
 
-// Check scans every template file that emits a `kind: Ingress` manifest and
-// reports the ones that never reference helm_lib_module_ingress_enabled anywhere
-// in the same file. Without that helper (or an equivalent check on the same
-// values), the Ingress renders unconditionally and cannot be turned off via
-// either global.modules.ingress.enabled or the module's own ingress.enabled
-// override — the two supported ways to disable it.
-//
-// This is a textual, same-file heuristic, not a template-scope analysis: a file
-// that emits several Ingress manifests but only guards one of them with the
-// helper will not be flagged. In every module observed so far the guard and the
-// manifest it protects live in the same file, so this trade-off catches the
-// common and important case — an Ingress with no enablement check at all —
-// without the cost of a real Helm-template control-flow parser.
-//
-// The rule only runs when the module actually renders an Ingress object: a
-// module with none has nothing for this check to say.
+// Check looks for the helper in module templates that declare an Ingress after
+// an Ingress has rendered.
 func (r *IngressEnablementRule) Check(_ context.Context) {
-	if !storageHasKind(r.module, "Ingress") {
+	if !storageHasKind(r.module, IngressKind) {
 		return
 	}
 
 	camelModuleName := modules.ToLowerCamel(r.module.GetName())
 	valuesHint := fmt.Sprintf("global.modules.ingress.enabled or %s.ingress.enabled", camelModuleName)
 
-	checkKindGatedByHelper(
+	checkEnablementHelperMention(
 		r.module, r.errorList, r.PathRule,
-		kindLineRe("Ingress"), ingressEnabledHelper,
+		kindLineRe(IngressKind), ingressEnabledHelper,
 		"Ingress", valuesHint,
 	)
 }

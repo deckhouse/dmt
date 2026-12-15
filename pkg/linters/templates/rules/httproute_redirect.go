@@ -18,6 +18,7 @@ package rules
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -34,12 +35,9 @@ const (
 	httpsScheme               = "https"
 )
 
-// HTTPRouteRedirectRule enforces that every plain-HTTP (port 80) redirect section
-// of a ListenerSet — one whose hostname is also served over HTTPS — is backed by
-// an HTTPRoute that redirects it to HTTPS. It complements ListenerSetRedirectRule:
-// that rule guarantees the port 80 listener exists, this one guarantees something
-// actually redirects it (an HTTPRoute whose parentRef targets the section with a
-// RequestRedirect filter to https/443).
+// HTTPRouteRedirectRule checks that each rendered ListenerSet's port 80 HTTP
+// section for a host also served over HTTPS has a rendered HTTPRoute that
+// targets that section, matches its hostname, and redirects it to HTTPS.
 type HTTPRouteRedirectRule struct {
 	pkg.RuleMeta
 
@@ -75,108 +73,88 @@ func (r *HTTPRouteRedirectRule) enabled(listenerSet, section string) bool {
 
 func (r *HTTPRouteRedirectRule) Check(_ context.Context) {
 	listenerSets := collectStoreObjectsByKind(r.module, ListenerSetKind)
-	httpRoutes := collectStoreObjectsByKind(r.module, HTTPRouteKind)
+	redirected := renderedHTTPSRedirectSections(r.module)
+	reported := make(map[listenerSetRef]bool)
 
 	for _, ls := range listenerSets {
 		lsName := ls.Unstructured.GetName()
-		lsNamespace := ls.Unstructured.GetNamespace()
+		lsNamespace := renderedObjectNamespace(ls.Unstructured.GetNamespace(), r.module)
 		listeners := listenerSetListeners(ls)
 		httpsHosts := httpsHostnames(listeners)
 
-		reported := make(map[string]bool)
-
 		for _, l := range listeners {
-			// Only an HTTP (port 80) listener whose host is also served over HTTPS is
-			// a redirect section. A host served over plain HTTP only uses its port 80
-			// listener to serve real traffic, not to redirect, so it needs no
-			// redirecting HTTPRoute.
-			if !l.isHTTPRedirect() || !httpsHosts[l.hostname] {
+			// An HTTP-only host serves traffic itself and needs no redirect route.
+			if !l.isHTTPRedirect() || !httpsHosts[l.hostname] || l.name == "" {
 				continue
 			}
 
-			if l.name == "" || reported[l.name] {
+			key := listenerSetRef{lsNamespace, lsName, l.name}
+			if reported[key] || !r.enabled(lsName, l.name) {
 				continue
 			}
 
-			if !r.enabled(lsName, l.name) {
+			if slices.ContainsFunc(redirected[key], func(hostname string) bool { return redirectHostnamesOverlap(l.hostname, hostname) }) {
 				continue
 			}
 
-			if hasHTTPSRedirectRoute(httpRoutes, lsName, lsNamespace, l.name) {
-				continue
-			}
+			reported[key] = true
 
-			reported[l.name] = true
 			r.errorList.WithObjectID(ls.Identity()).
 				WithFilePath(ls.GetPath()).
 				WithValue(l.name).
 				Errorf(
 					"ListenerSet %q section %q is an HTTP (port 80) redirect listener for host %q, but no HTTPRoute redirects it to HTTPS; "+
-						"add an HTTPRoute whose parentRef targets this ListenerSet section (name: %q, sectionName: %q) with a "+
-						"RequestRedirect filter to HTTPS (scheme: https).",
+						"add an HTTPRoute whose parentRef targets this ListenerSet section (name: %q, sectionName: %q), "+
+						"whose hostnames match the listener, and which has a RequestRedirect filter to HTTPS (scheme: https).",
 					lsName, l.name, l.hostname, lsName, l.name,
 				)
 		}
 	}
 }
 
-// hasHTTPSRedirectRoute reports whether any HTTPRoute targets the given ListenerSet
-// section via parentRef and carries a RequestRedirect-to-HTTPS filter.
-func hasHTTPSRedirectRoute(routes []storage.StoreObject, lsName, lsNamespace, sectionName string) bool {
-	for _, route := range routes {
-		if httpRouteTargetsSection(route, lsName, lsNamespace, sectionName) && httpRouteHasHTTPSRedirect(route) {
-			return true
-		}
-	}
-
-	return false
+// An omitted hostname matches any host. A wildcard covers a DNS suffix,
+// including a more specific wildcard, but not the suffix's apex name.
+func redirectHostnamesOverlap(a, b string) bool {
+	return a == "" || b == "" || a == b ||
+		strings.HasPrefix(a, "*.") && strings.HasSuffix(b, a[1:]) ||
+		strings.HasPrefix(b, "*.") && strings.HasSuffix(a, b[1:])
 }
 
-// httpRouteTargetsSection reports whether the route has a parentRef pointing at
-// the named ListenerSet section. A parentRef with an empty kind is treated as a
-// ListenerSet reference (Gateway API defaults are not resolved here); a
-// parentRef with an omitted namespace defaults to the route's own namespace.
-func httpRouteTargetsSection(route storage.StoreObject, lsName, lsNamespace, sectionName string) bool {
-	parentRefs, found, err := unstructured.NestedSlice(route.Unstructured.Object, "spec", "parentRefs")
-	if err != nil || !found {
-		return false
+func renderedHTTPSRedirectSections(m pkg.Module) map[listenerSetRef][]string {
+	sections := make(map[listenerSetRef][]string)
+
+	for _, route := range collectStoreObjectsByKind(m, HTTPRouteKind) {
+		if !httpRouteHasHTTPSRedirect(route) {
+			continue
+		}
+
+		hostnames, _, err := unstructured.NestedStringSlice(route.Unstructured.Object, "spec", "hostnames")
+		if err != nil {
+			continue
+		}
+
+		if len(hostnames) == 0 {
+			hostnames = []string{""}
+		}
+
+		routeNamespace := route.Unstructured.GetNamespace()
+
+		refs, _, _ := unstructured.NestedSlice(route.Unstructured.Object, "spec", "parentRefs")
+		for _, ref := range refs {
+			key, ok := parseListenerSetParentRef(ref, routeNamespace, m)
+			if ok && key.section != "" {
+				sections[key] = append(sections[key], hostnames...)
+			}
+		}
 	}
 
-	for _, parent := range parentRefs {
-		parentMap, ok := parent.(map[string]any)
-		if !ok {
-			continue
-		}
-
-		if kind := mapString(parentMap, "kind"); kind != "" && kind != ListenerSetKind {
-			continue
-		}
-
-		if mapString(parentMap, "name") != lsName {
-			continue
-		}
-
-		if mapString(parentMap, "sectionName") != sectionName {
-			continue
-		}
-
-		namespace := mapString(parentMap, "namespace")
-		if namespace == "" {
-			namespace = route.Unstructured.GetNamespace()
-		}
-
-		if lsNamespace != "" && namespace != "" && namespace != lsNamespace {
-			continue
-		}
-
-		return true
-	}
-
-	return false
+	return sections
 }
 
 // httpRouteHasHTTPSRedirect reports whether the route has a rule with a
-// RequestRedirect filter that redirects to HTTPS (scheme https, or port 443).
+// RequestRedirect filter that redirects to HTTPS, i.e. sets scheme https. A filter
+// that only sets port 443 does not: per the Gateway API spec an empty scheme keeps
+// the scheme of the request, so a plain-HTTP request is sent to http://host:443/.
 func httpRouteHasHTTPSRedirect(route storage.StoreObject) bool {
 	rules, found, err := unstructured.NestedSlice(route.Unstructured.Object, "spec", "rules")
 	if err != nil || !found {
@@ -210,10 +188,6 @@ func httpRouteHasHTTPSRedirect(route storage.StoreObject) bool {
 			}
 
 			if strings.EqualFold(mapString(redirect, "scheme"), httpsScheme) {
-				return true
-			}
-
-			if port, ok := mapInt64(redirect["port"]); ok && port == httpsPort {
 				return true
 			}
 		}

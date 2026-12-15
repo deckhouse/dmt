@@ -18,87 +18,56 @@ package rules
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
-	"github.com/deckhouse/dmt/internal/fsutils"
 	"github.com/deckhouse/dmt/pkg"
 	"github.com/deckhouse/dmt/pkg/errors"
 )
 
-// kindLineRe returns a regexp matching a manifest's `kind:` field on its own
-// line for any of the given kinds — the same shape a rendered Kubernetes YAML
-// document uses, regardless of the Helm expressions around it. It is used to
-// test "does this template file ever emit an object of this kind" without
-// rendering the chart.
+// kindLineRe matches a top-level kind field and captures its scalar, including any quotes.
 func kindLineRe(kinds ...string) *regexp.Regexp {
-	escaped := make([]string, len(kinds))
-	for i, k := range kinds {
-		escaped[i] = regexp.QuoteMeta(k)
+	values := make([]string, 0, 3*len(kinds))
+	for _, k := range kinds {
+		k = regexp.QuoteMeta(k)
+		values = append(values, k, `"`+k+`"`, `'`+k+`'`)
 	}
 
-	return regexp.MustCompile(`(?m)^kind:\s*(` + strings.Join(escaped, "|") + `)\s*$`)
+	// Also accept an indented scalar on the next line. A comment must be separated
+	// from the value: `kind: HTTPRoute#suffix` is not an HTTPRoute.
+	return regexp.MustCompile(`(?m)^(?:kind|"kind"|'kind')[ \t]*:(?:[ \t]+|(?:[ \t]+#[^\r\n]*|[ \t]*)\r?\n +)(` +
+		strings.Join(values, "|") + `)(?:[ \t]+#.*)?[ \t]*\r?$`)
 }
 
-// storageHasKind reports whether module's rendered objects include at least one
-// of the given kinds. It gates the enablement/annotation rules so they only run
-// on modules that actually ship the kind of resource they check — a module with
-// no Ingress has nothing for ingress-enablement to say, and likewise for Gateway
-// API and HTTPRoute/ListenerSet.
 func storageHasKind(m pkg.Module, kinds ...string) bool {
 	for _, object := range m.GetStorage() {
-		kind := object.Unstructured.GetKind()
-
-		for _, k := range kinds {
-			if kind == k {
-				return true
-			}
+		if slices.Contains(kinds, object.Unstructured.GetKind()) {
+			return true
 		}
 	}
 
 	return false
 }
 
-// checkKindGatedByHelper scans every template file of module for kindRe and
-// reports each file that matches it but never mentions helperName anywhere in
-// the same file. kindLabel names the resource kind(s) in the finding text,
-// and valuesHint names the concrete `.Values` path(s) an author would set to
-// control it, so the finding says exactly what to change, not just which
-// helper to call.
-//
-// This is a textual, same-file heuristic: it does not verify that helperName
-// actually gates the specific manifest kindRe matched, only that both appear
-// somewhere in the same file. See IngressEnablementRule.Check for why that
-// trade-off was chosen over a full Helm-template control-flow parser.
-func checkKindGatedByHelper(
+// A same-file helper mention is a source convention, not proof that the helper
+// controls the manifest. Checking behavior requires renders with explicit values.
+func checkEnablementHelperMention(
 	m pkg.Module,
 	errorList *errors.LintRuleErrorsList,
 	pathRule pkg.PathRule,
 	kindRe *regexp.Regexp,
-	helperName string,
-	kindLabel string,
-	valuesHint string,
+	helperName, kindLabel, valuesHint string,
 ) {
-	templatesPath := filepath.Join(m.GetPath(), "templates")
-	if _, err := os.Stat(templatesPath); os.IsNotExist(err) {
-		return
-	}
+	helper := []byte(helperName)
 
-	files := fsutils.GetFiles(templatesPath, true, fsutils.FilterFileByExtensions(".yaml", ".yml", ".tpl"))
-	helperBytes := []byte(helperName)
-
-	for _, filePath := range files {
-		relPath := fsutils.Rel(m.GetPath(), filePath)
-
-		if !pathRule.Enabled(relPath) {
+	for file, content := range rootManifestTemplates(m) {
+		if !pathRule.Enabled(file) {
 			continue
 		}
 
-		content, err := os.ReadFile(filePath)
-		if err != nil {
-			errorList.WithFilePath(relPath).Errorf("Failed to read file: %v", err)
+		content = withoutHelmComments(content)
+		if bytes.Contains(content, helper) {
 			continue
 		}
 
@@ -107,20 +76,12 @@ func checkKindGatedByHelper(
 			continue
 		}
 
-		if bytes.Contains(content, helperBytes) {
-			continue
-		}
-
-		line := bytes.Count(content[:loc[0]], []byte("\n")) + 1
-
-		errorList.WithFilePath(relPath).
-			WithLineNumber(line).
+		errorList.WithFilePath(file).
+			WithLineNumber(bytes.Count(content[:loc[0]], []byte("\n"))+1).
 			Errorf(
-				"File creates a %s object but never checks %q, so its creation cannot be "+
-					"controlled via %s. Guard the manifest with "+
-					"{{- if eq (include %q .) \"true\" }} ... {{- end }} (requires lib_helm "+
-					"v1.72.21+) so it can be disabled the same way every other module's %s does.",
-				kindLabel, helperName, valuesHint, helperName, kindLabel,
+				"Template declares %s without mentioning %q. Use the shared helper to honor %s: "+
+					"{{- if eq (include %q .) \"true\" }} ... {{- end }} (requires lib_helm v1.72.21+).",
+				kindLabel, helperName, valuesHint, helperName,
 			)
 	}
 }

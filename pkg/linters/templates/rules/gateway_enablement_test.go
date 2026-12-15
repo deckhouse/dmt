@@ -17,6 +17,7 @@ limitations under the License.
 package rules
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -24,6 +25,36 @@ import (
 	"github.com/deckhouse/dmt/pkg"
 	"github.com/deckhouse/dmt/pkg/errors"
 )
+
+func TestKindLineRe(t *testing.T) {
+	re := kindLineRe("Ingress", "HTTPRoute")
+	for _, source := range []string{
+		"---\nkind: Ingress\nmetadata:",
+		"kind: 'HTTPRoute' # optional",
+		"kind: \"Ingress\"\t# comment\r\n",
+		"\"kind\": HTTPRoute # comment",
+		"'kind' : \"HTTPRoute\" # 'Ingress' is not emitted",
+	} {
+		require.True(t, re.MatchString(source), "%q", source)
+	}
+
+	for _, source := range []string{
+		"# kind: Ingress",
+		"spec:\n  kind: Ingress",
+		"kind: IngressClass",
+		"kind: HTTPRoute#not-a-comment",
+		"kind: 'Ingress\"",
+		"kind: \"Ingress",
+		"kind: 'HTTPRoute' extra",
+		"kind: 'HTTPRoute # part of a quoted scalar'",
+		"kind: ConfigMap # kind: Ingress",
+		"'kind\": Ingress",
+		"kind:\nIngress",
+		"kind:Ingress",
+	} {
+		require.False(t, re.MatchString(source), "%q", source)
+	}
+}
 
 func TestGatewayEnablementRule_Check(t *testing.T) {
 	const ungatedHTTPRoute = `apiVersion: gateway.networking.k8s.io/v1
@@ -47,7 +78,7 @@ metadata:
 		exclude       []pkg.StringRuleExclude
 		wantCount     int
 		wantContains  []string
-		wantLines     []int
+		wantLine      int
 	}{
 		{
 			name: "flags an HTTPRoute with no enablement check at all",
@@ -57,11 +88,9 @@ metadata:
 			storageKinds: []string{"HTTPRoute"},
 			wantCount:    1,
 			wantContains: []string{
-				"helm_lib_module_gateway_enabled", "Gateway API",
-				"global.modules.gatewayAPI.enabled", "myModule.gatewayAPI.enabled",
-				"global.discovery.gatewayAPIDefaultGateway",
+				gatewayEnabledHelper, "myModule.gatewayAPI.enabled", "global.discovery.gatewayAPIDefaultGateway",
 			},
-			wantLines: []int{2},
+			wantLine: 2,
 		},
 		{
 			name: "flags a ListenerSet with no enablement check at all",
@@ -93,6 +122,14 @@ metadata:
 			wantCount:    0,
 		},
 		{
+			name: "ignores an HTTPRoute example inside a Helm comment",
+			templateFiles: map[string]string{
+				"templates/example.yaml": "{{/*\n" + ungatedHTTPRoute + "*/}}\n",
+			},
+			storageKinds: []string{HTTPRouteKind},
+		},
+
+		{
 			name: "ignores files that never create Gateway API objects",
 			templateFiles: map[string]string{
 				"templates/ingress.yaml": `apiVersion: networking.k8s.io/v1
@@ -105,14 +142,7 @@ metadata:
 			wantCount:    0,
 		},
 		{
-			name: "does not run at all when the module ships neither HTTPRoute nor ListenerSet",
-			templateFiles: map[string]string{
-				"templates/httproute.yaml": ungatedHTTPRoute,
-			},
-			storageKinds: nil, // e.g. a module whose HTTPRoute never actually rendered
-			wantCount:    0,
-		},
-		{
+
 			name: "an excluded file is skipped even though the module ships an HTTPRoute",
 			templateFiles: map[string]string{
 				"templates/httproute.yaml": ungatedHTTPRoute,
@@ -125,50 +155,95 @@ metadata:
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			modulePath := writeTemplatesModule(t, tt.templateFiles)
+			module := templatesMockModule(t, tt.templateFiles, tt.storageKinds...)
 
 			errorList := errors.NewLintRuleErrorsList()
-			NewGatewayEnablementRule(tt.exclude, nil, templatesMockModule(t, modulePath, tt.storageKinds...), errorList).Check(t.Context())
+			NewGatewayEnablementRule(tt.exclude, nil, module, errorList).Check(t.Context())
 
 			errs := errorList.GetErrors()
 			require.Len(t, errs, tt.wantCount)
 
-			for _, want := range tt.wantContains {
-				found := false
-
-				for i := range errs {
-					if containsStr(errs[i].Text, want) {
-						found = true
-						break
-					}
-				}
-
-				require.Truef(t, found, "expected a finding containing %q, got %+v", want, errs)
+			if tt.wantLine != 0 {
+				require.Equal(t, tt.wantLine, errs[0].LineNumber)
 			}
 
-			for i, wantLine := range tt.wantLines {
-				if i < len(errs) {
-					require.Equalf(t, wantLine, errs[i].LineNumber, "unexpected line for finding %d: %s", i, errs[i].Text)
-				}
+			for _, want := range tt.wantContains {
+				require.Contains(t, errs[0].Text, want)
+			}
+		})
+	}
+}
+
+func TestEnablementRules_RenderedKindEnablesSourceScan(t *testing.T) {
+	const legacyPath = "templates/legacy.yaml"
+
+	for _, rule := range []struct {
+		kind, apiVersion, helper string
+		check                    func(pkg.Module, *errors.LintRuleErrorsList)
+	}{
+		{HTTPRouteKind, "gateway.networking.k8s.io/v1", gatewayEnabledHelper, func(m pkg.Module, errs *errors.LintRuleErrorsList) {
+			NewGatewayEnablementRule(nil, nil, m, errs).Check(t.Context())
+		}},
+		{IngressKind, "networking.k8s.io/v1", ingressEnabledHelper, func(m pkg.Module, errs *errors.LintRuleErrorsList) {
+			NewIngressEnablementRule(nil, nil, m, errs).Check(t.Context())
+		}},
+	} {
+		t.Run(rule.kind, func(t *testing.T) {
+			manifest := fmt.Sprintf("apiVersion: %s\nkind: %s\nmetadata: {name: web}\n", rule.apiVersion, rule.kind)
+			resource := `{{ define "app.resource" }}` + "\n" + manifest + "{{ end }}\n" + fmt.Sprintf(`{{ $resource := include "app.resource" . }}
+{{ if ne (include %q .) "true" }}{{ $resource = "" }}{{ end }}
+{{ $resource }}`, rule.helper)
+			files := map[string]string{
+				"templates/resource.yaml":   resource,
+				"templates/_enablement.tpl": fmt.Sprintf("{{ define %q }}{{ .Values.enabled }}{{ end }}", rule.helper),
+				legacyPath:                  "{{ if .Values.legacy }}\n" + manifest + "{{ end }}\n",
+			}
+
+			for _, tc := range []struct {
+				name    string
+				enabled bool
+				objects int
+			}{
+				{"disabled", false, 0},
+				{"enabled", true, 1},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					m := renderedTemplateTextModule(t, files, map[string]any{"enabled": tc.enabled})
+					require.Len(t, collectStoreObjectsByKind(m, rule.kind), tc.objects)
+
+					errs := errors.NewLintRuleErrorsList()
+					rule.check(m, errs)
+					findings := errs.GetErrors()
+
+					if !tc.enabled {
+						require.Empty(t, findings, "a hidden resource does not enable the source scan")
+						return
+					}
+
+					require.Len(t, findings, 1)
+					require.Equal(t, legacyPath, findings[0].FilePath)
+					require.Equal(t, 3, findings[0].LineNumber)
+					require.Contains(t, findings[0].Text, rule.helper)
+				})
 			}
 		})
 	}
 }
 
 func TestGatewayEnablementRule_DirectoryExclusion(t *testing.T) {
-	modulePath := writeTemplatesModule(t, map[string]string{
+	module := templatesMockModule(t, map[string]string{
 		"templates/vendor/httproute.yaml": `apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
   name: dashboard
 `,
-	})
+	}, "HTTPRoute")
 
 	errorList := errors.NewLintRuleErrorsList()
 	NewGatewayEnablementRule(
 		nil,
 		[]pkg.DirectoryRuleExclude{"templates/vendor/"},
-		templatesMockModule(t, modulePath, "HTTPRoute"),
+		module,
 		errorList,
 	).Check(t.Context())
 

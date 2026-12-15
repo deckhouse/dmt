@@ -64,16 +64,10 @@ func NewGatewayEnablementRule(excludeFileRules []pkg.StringRuleExclude,
 
 var _ pkg.Rule = (*GatewayEnablementRule)(nil)
 
-// Check scans every template file that emits a `kind: HTTPRoute` or
-// `kind: ListenerSet` manifest and reports the ones that never reference
-// helm_lib_module_gateway_enabled anywhere in the same file. See
-// IngressEnablementRule.Check for the same-file heuristic this shares and why it
-// was chosen.
-//
-// The rule only runs when the module actually renders an HTTPRoute or
-// ListenerSet: a module with neither has nothing for this check to say.
+// Check looks for the Gateway enablement helper in module templates that
+// declare an HTTPRoute or ListenerSet after one of those resources has rendered.
 func (r *GatewayEnablementRule) Check(_ context.Context) {
-	if !storageHasKind(r.module, "HTTPRoute", "ListenerSet") {
+	if !storageHasKind(r.module, HTTPRouteKind, ListenerSetKind) {
 		return
 	}
 
@@ -84,9 +78,9 @@ func (r *GatewayEnablementRule) Check(_ context.Context) {
 		camelModuleName,
 	)
 
-	checkKindGatedByHelper(
+	checkEnablementHelperMention(
 		r.module, r.errorList, r.PathRule,
-		kindLineRe("HTTPRoute", "ListenerSet"), gatewayEnabledHelper,
+		kindLineRe(HTTPRouteKind, ListenerSetKind), gatewayEnabledHelper,
 		"Gateway API (HTTPRoute/ListenerSet)", valuesHint,
 	)
 }

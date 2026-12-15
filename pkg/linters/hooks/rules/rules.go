@@ -27,7 +27,6 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/deckhouse/dmt/internal/fsutils"
-	"github.com/deckhouse/dmt/internal/storage"
 	"github.com/deckhouse/dmt/pkg"
 	"github.com/deckhouse/dmt/pkg/errors"
 )
@@ -62,14 +61,13 @@ var _ pkg.Rule = (*HookRule)(nil)
 
 func (r *HookRule) Check(_ context.Context) {
 	for _, object := range r.module.GetStorage() {
-		r.checkObject(object)
+		if kind := object.Unstructured.GetKind(); kind == "Ingress" || kind == "HTTPRoute" {
+			r.checkHooks(object.GetPath(), kind)
+		}
 	}
 }
-
-// checkObject must stay a separate method rather than being inlined into the
-// loop above: its early returns end the check for one object, not for the rule.
-func (r *HookRule) checkObject(object storage.StoreObject) {
-	errorList := r.errorList.WithFilePath(object.GetPath())
+func (r *HookRule) checkHooks(path, kind string) {
+	errorList := r.errorList.WithFilePath(path)
 
 	const (
 		copyCustomCertificateImport = `"github.com/deckhouse/deckhouse/go_lib/hooks/copy_custom_certificate"`
@@ -77,10 +75,6 @@ func (r *HookRule) checkObject(object storage.StoreObject) {
 
 	if !r.Enabled() {
 		errorList = errorList.WithMaxLevel(ptr.To(pkg.Ignored))
-	}
-
-	if object.Unstructured.GetKind() != "Ingress" && object.Unstructured.GetKind() != "HTTPRoute" {
-		return
 	}
 
 	hooksDir := filepath.Join(r.module.GetPath(), "hooks")
@@ -102,7 +96,7 @@ func (r *HookRule) checkObject(object storage.StoreObject) {
 	}
 
 	if _, ok := imports[copyCustomCertificateImport]; !ok {
-		errorList.Errorf("%s resource exists but module does not have copy_custom_certificate hook", object.Unstructured.GetKind())
+		errorList.Errorf("%s resource exists but module does not have copy_custom_certificate hook", kind)
 	}
 }
 

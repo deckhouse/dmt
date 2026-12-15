@@ -121,10 +121,9 @@ func mapInt64(v any) (int64, bool) {
 	}
 }
 
-// ListenerSetRedirectRule enforces that every hostname a ListenerSet exposes over
-// HTTPS also has a plain-HTTP (port 80) listener, so that plain HTTP requests to
-// that host can be redirected to HTTPS instead of being refused. The port 80
-// listener itself is wired to a redirect by the httproute-redirect rule.
+// ListenerSetRedirectRule checks that every hostname a rendered ListenerSet
+// exposes over HTTPS also has an HTTP listener on port 80 in the same object.
+// The httproute-redirect rule checks that this listener has a redirect route.
 type ListenerSetRedirectRule struct {
 	pkg.RuleMeta
 
@@ -162,9 +161,7 @@ func (r *ListenerSetRedirectRule) enabled(listenerSet, section string) bool {
 func (r *ListenerSetRedirectRule) Check(_ context.Context) {
 	for _, obj := range collectStoreObjectsByKind(r.module, ListenerSetKind) {
 		name := obj.Unstructured.GetName()
-
 		listeners := listenerSetListeners(obj)
-
 		httpHosts := make(map[string]bool)
 
 		for _, l := range listeners {
@@ -187,6 +184,7 @@ func (r *ListenerSetRedirectRule) Check(_ context.Context) {
 			}
 
 			reported[l.hostname] = true
+
 			r.errorList.WithObjectID(obj.Identity()).
 				WithFilePath(obj.GetPath()).
 				WithValue(l.name).

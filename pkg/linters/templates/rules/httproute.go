@@ -33,6 +33,7 @@ const (
 	HTTPRouteKind     = "HTTPRoute"
 	ListenerSetKind   = "ListenerSet"
 	AppLabelKey       = "app"
+	gatewayAPIGroup   = "gateway.networking.k8s.io"
 
 	// networkTeamHint is appended to every finding so module authors know who
 	// can help with the Ingress -> Gateway API migration and review the change.
@@ -63,9 +64,16 @@ func NewHTTPRouteRule(excludeRules []pkg.KindRuleExclude, m pkg.Module, errorLis
 var _ pkg.Rule = (*HTTPRouteRule)(nil)
 
 func (r *HTTPRouteRule) Check(_ context.Context) {
-	md, errorList := r.module, r.errorList
+	md := r.module
 
-	httpRoutes := collectStoreObjectsByKind(md, HTTPRouteKind)
+	routesByApp := make(map[string][]storage.StoreObject)
+
+	for _, route := range collectStoreObjectsByKind(md, HTTPRouteKind) {
+		if app := route.Unstructured.GetLabels()[AppLabelKey]; app != "" {
+			routesByApp[app] = append(routesByApp[app], route)
+		}
+	}
+
 	listenerSets := collectStoreObjectsByKind(md, ListenerSetKind)
 
 	for _, object := range md.GetStorage() {
@@ -78,28 +86,8 @@ func (r *HTTPRouteRule) Check(_ context.Context) {
 			continue
 		}
 
-		errorListObj := errorList.WithObjectID(object.Identity()).WithFilePath(object.GetPath())
-
-		route, ok := findHTTPRouteByLabels(object, httpRoutes)
-		if !ok {
-			errorListObj.Errorf(
-				"Ingress %q ships in this module, but the corresponding Gateway API resources are missing: "+
-					"no HTTPRoute with a matching %q=%q label was found. "+
-					"Every Ingress must be accompanied by a Gateway API HTTPRoute (referencing a ListenerSet) so the module is ready for the Ingress -> Gateway API migration. %s",
-				name, AppLabelKey, object.Unstructured.GetLabels()[AppLabelKey], networkTeamHint,
-			)
-
-			continue
-		}
-
-		if err := validateHTTPRouteParentRefs(route, listenerSets); err != nil {
-			errorList.WithObjectID(route.Identity()).
-				WithFilePath(route.GetPath()).
-				Errorf(
-					"HTTPRoute %q does not yet provide a valid Gateway API replacement for Ingress %q: %v. %s",
-					route.Unstructured.GetName(), name, err, networkTeamHint,
-				)
-		}
+		app := object.Unstructured.GetLabels()[AppLabelKey]
+		r.checkRenderedCompanion(object, routesByApp[app], listenerSets)
 	}
 }
 
@@ -115,24 +103,47 @@ func collectStoreObjectsByKind(md pkg.Module, kind string) []storage.StoreObject
 	return objects
 }
 
-func findHTTPRouteByLabels(ingress storage.StoreObject, routes []storage.StoreObject) (storage.StoreObject, bool) {
-	ingressAppLabel := ingress.Unstructured.GetLabels()[AppLabelKey]
-	if ingressAppLabel == "" {
-		return storage.StoreObject{}, false
+// Report against the Ingress when there is no matching route, or against a
+// matching route when none references a ListenerSet in the same render.
+func (r *HTTPRouteRule) checkRenderedCompanion(ingress storage.StoreObject, routes, listenerSets []storage.StoreObject) {
+	ingressName := ingress.Unstructured.GetName()
+	if len(routes) == 0 {
+		r.errorList.WithObjectID(ingress.Identity()).WithFilePath(ingress.GetPath()).Errorf(
+			"Ingress %q ships in this module, but the corresponding Gateway API resources are missing: "+
+				"no HTTPRoute with a matching %q=%q label was found. "+
+				"Every Ingress must be accompanied by a Gateway API HTTPRoute (referencing a ListenerSet) so the module is ready for the Ingress -> Gateway API migration. %s",
+			ingressName, AppLabelKey, ingress.Unstructured.GetLabels()[AppLabelKey], networkTeamHint,
+		)
+
+		return
 	}
 
+	var (
+		invalid storage.StoreObject
+		reason  error
+	)
+
 	for _, route := range routes {
-		if route.Unstructured.GetLabels()[AppLabelKey] == ingressAppLabel {
-			return route, true
+		err := validateHTTPRouteParentRefs(route, listenerSets, r.module)
+		if err == nil {
+			return
+		}
+
+		if reason == nil || route.Identity() < invalid.Identity() {
+			invalid, reason = route, err
 		}
 	}
 
-	return storage.StoreObject{}, false
+	r.errorList.WithObjectID(invalid.Identity()).WithFilePath(invalid.GetPath()).Errorf(
+		"HTTPRoute %q does not yet provide a valid Gateway API replacement for Ingress %q: %v. %s",
+		invalid.Unstructured.GetName(), ingressName, reason, networkTeamHint,
+	)
 }
 
 func validateHTTPRouteParentRefs(
 	route storage.StoreObject,
 	listenerSets []storage.StoreObject,
+	m pkg.Module,
 ) error {
 	parentRefs, found, err := unstructured.NestedSlice(route.Unstructured.Object, "spec", "parentRefs")
 	if err != nil {
@@ -143,23 +154,63 @@ func validateHTTPRouteParentRefs(
 		return fmt.Errorf("spec.parentRefs is empty, so it does not reference a ListenerSet defined in the module templates")
 	}
 
+	routeNamespace := route.Unstructured.GetNamespace()
 	for _, parent := range parentRefs {
-		parentMap, ok := parent.(map[string]any)
+		ref, ok := parseListenerSetParentRef(parent, routeNamespace, m)
 		if !ok {
 			continue
 		}
 
-		name, ok := parentMap["name"].(string)
-		if !ok || name == "" {
-			continue
-		}
-
 		for _, listenerSet := range listenerSets {
-			if listenerSet.Unstructured.GetName() == name {
+			if listenerSet.Unstructured.GetName() == ref.name && renderedObjectNamespace(listenerSet.Unstructured.GetNamespace(), m) == ref.namespace {
 				return nil
 			}
 		}
 	}
 
 	return fmt.Errorf("none of the spec.parentRefs reference a ListenerSet defined in the module templates")
+}
+
+type listenerSetRef struct {
+	namespace, name, section string
+}
+
+func parseListenerSetParentRef(raw any, routeNamespace string, m pkg.Module) (listenerSetRef, bool) {
+	parent, ok := raw.(map[string]any)
+	if !ok {
+		return listenerSetRef{}, false
+	}
+
+	name := mapString(parent, "name")
+	if name == "" {
+		return listenerSetRef{}, false
+	}
+
+	// Deckhouse accepts omitted kind and group for a ListenerSet reference,
+	// but explicit values must identify that resource (an empty group is core).
+	if kind, explicit := parent["kind"]; explicit && kind != ListenerSetKind {
+		return listenerSetRef{}, false
+	}
+
+	if group, explicit := parent["group"]; explicit && group != gatewayAPIGroup {
+		return listenerSetRef{}, false
+	}
+
+	namespace := routeNamespace
+	if value, explicit := parent["namespace"]; explicit {
+		namespace, ok = value.(string)
+		if !ok || namespace == "" {
+			return listenerSetRef{}, false
+		}
+	}
+
+	return listenerSetRef{renderedObjectNamespace(namespace, m), name, mapString(parent, "sectionName")}, true
+}
+
+func renderedObjectNamespace(ns string, m pkg.Module) string {
+	if ns == "" {
+		return m.GetNamespace()
+	}
+
+	return ns
 }

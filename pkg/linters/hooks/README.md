@@ -10,7 +10,7 @@ Hooks are Go or Python scripts that react to Kubernetes resource changes and imp
 
 | Rule | Description | Configurable | Default |
 |------|-------------|--------------|---------|
-| [ingress](#ingress) | Validates copy_custom_certificate hook presence for Ingress resources | ✅ | enabled |
+| [ingress](#ingress) | Checks for a `copy_custom_certificate` hook in modules with an Ingress or HTTPRoute | ✅ | enabled |
 
 "Configurable" means that this rule can be configured using the `.dmtlint.yaml` file, including customizing the rule's parameters and/or disabling the rule.
 
@@ -18,20 +18,12 @@ Hooks are Go or Python scripts that react to Kubernetes resource changes and imp
 
 ### ingress
 
-**Purpose:** Ensures that modules containing Ingress resources implement the `copy_custom_certificate` hook to properly handle TLS certificates.
-
-**Description:**
-
-When a module defines Ingress resources with TLS configuration, the module must include a hook to copy custom certificates. This rule verifies that modules with Ingress resources have either:
-- A dedicated `copy_custom_certificate.go` or `copy_custom_certificate.py` hook file
-- Or import and use the `github.com/deckhouse/deckhouse/go_lib/hooks/copy_custom_certificate` package in their Go hooks
+**Purpose:** Requires the `copy_custom_certificate` hook when a module renders an Ingress or HTTPRoute. The rule does not inspect TLS fields.
 
 **What it checks:**
 
-1. Scans module storage for Ingress Kubernetes resources
-2. If Ingress resources are found, checks the module's `hooks/` directory for:
-   - Direct hook files: `copy_custom_certificate.go` or `copy_custom_certificate.py`
-   - Or Go hooks that import the copy_custom_certificate library
+1. Looks for Ingress and HTTPRoute objects in the render. A ListenerSet on its own does not trigger the check. Unrendered branches are unverified; use `--values-file` to select the configuration you want to check.
+2. Searches under `hooks/` for `copy_custom_certificate.go`, `copy_custom_certificate.py`, or a non-test Go file importing `github.com/deckhouse/deckhouse/go_lib/hooks/copy_custom_certificate`. `.helmignore` does not exclude hook implementations. The check verifies the filename or import, not hook registration.
 
 **Why it matters:**
 

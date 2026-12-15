@@ -17,15 +17,13 @@ limitations under the License.
 package rules
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/gojuno/minimock/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/deckhouse/dmt/internal/mocks"
+	"github.com/deckhouse/dmt/internal/modules"
 	"github.com/deckhouse/dmt/pkg"
 	"github.com/deckhouse/dmt/pkg/errors"
 )
@@ -88,6 +86,105 @@ spec:
     kind: ClusterIssuer
 `,
 			expected: []issuerFinding{{certificateName: "ingress-cert", line: 7, value: "letsencrypt"}},
+		},
+		{
+			name: "indented Certificate root after a comment",
+			content: `# managed certificate
+  apiVersion: cert-manager.io/v1
+  kind: Certificate
+  metadata:
+    name: ingress-cert
+  spec:
+    issuerRef:
+      name: letsencrypt
+      kind: ClusterIssuer
+`,
+			expected: []issuerFinding{{certificateName: "ingress-cert", line: 8, value: "letsencrypt"}},
+		},
+		{
+			name: "indented Certificate root with a multiline kind",
+			content: `{{- if .Values.useCertificate }}
+  apiVersion: cert-manager.io/v1
+  kind: # cert-manager resource
+    "Certificate"
+  metadata:
+    name: ingress-cert
+  spec:
+    issuerRef: {name: letsencrypt, kind: ClusterIssuer}
+{{- end }}
+`,
+			expected: []issuerFinding{{certificateName: "ingress-cert", line: 8, value: "{name: letsencrypt, kind: ClusterIssuer}"}},
+		},
+		{
+			name: "indented ConfigMap containing a Certificate example is not a Certificate",
+			content: `# examples
+  apiVersion: v1
+  kind: ConfigMap
+  metadata:
+    name: examples
+  data:
+    certificate.yaml: |
+      kind: Certificate
+      spec:
+        issuerRef: {name: letsencrypt, kind: ClusterIssuer}
+`,
+		},
+		{
+			name: "indented Certificate in an alternative to an unindented ConfigMap",
+			content: `{{ if .Values.useFallback }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fallback
+{{ else }}
+# TLS managed by cert-manager
+  apiVersion: cert-manager.io/v1
+  kind: Certificate
+  metadata:
+    name: web
+  spec:
+    secretName: web-tls
+    issuerRef:
+      name: letsencrypt
+      kind: ClusterIssuer
+{{ end }}
+`,
+			expected: []issuerFinding{{certificateName: "web", line: 15, value: "letsencrypt"}},
+		},
+		{
+			name: "nested Certificate in a conditional ConfigMap stays out of scope",
+			content: `{{ if .Values.examples }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: examples
+data:
+  certificate.yaml: |
+    kind: Certificate
+    spec:
+      issuerRef: {name: letsencrypt, kind: ClusterIssuer}
+{{ else }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fallback
+{{ end }}
+`,
+		},
+		{
+			name: "opaque root output may supply the parent of an indented kind",
+			content: `{{ if .Values.examples }}
+{{ include "app.configMapHeader" . }}
+    kind: Certificate
+    spec:
+      issuerRef: {name: letsencrypt, kind: ClusterIssuer}
+{{ else }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fallback
+{{ end }}
+`,
 		},
 		{
 			name: "letsencrypt-gateway prefix concatenated with a template",
@@ -174,6 +271,22 @@ spec:
 				certificateName: "gateway-cert",
 				line:            8,
 				value:           `{{ printf "letsencrypt-gateway-%s" .Values.module.gateway }}`,
+			}},
+		},
+		{
+			name: "a literal emitted by an inline conditional is still reported",
+			content: `apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: gateway-cert
+spec:
+  issuerRef:
+    name: {{ if .Values.usePin }}letsencrypt{{ else }}{{ .Values.customIssuer }}{{ end }}
+`,
+			expected: []issuerFinding{{
+				certificateName: "gateway-cert",
+				line:            7,
+				value:           `{{ if .Values.usePin }}letsencrypt{{ else }}{{ .Values.customIssuer }}{{ end }}`,
 			}},
 		},
 		{
@@ -280,6 +393,54 @@ spec:
 	}
 }
 
+func TestCertificateGatewayIssuerRule_DistinguishesPinFromResolvedIssuer(t *testing.T) {
+	const (
+		file          = "templates/pinned.yaml"
+		defaultIssuer = "letsencrypt-gateway-main"
+		template      = "apiVersion: cert-manager.io/v1\nkind: Certificate\nmetadata: {name: "
+		issuerRef     = "}\nspec:\n  issuerRef:\n    kind: ClusterIssuer\n    name: "
+		conditional   = `{{ $issuerName := include "issuer.base" . }}` + "\n" + template + "conditional" + issuerRef +
+			`{{ if or (eq $issuerName "letsencrypt") (eq $issuerName "letsencrypt-staging") }}{{ printf "%s-gateway-main" $issuerName }}{{ else }}{{ $issuerName }}{{ end }}` + "\n"
+	)
+
+	files := map[string]string{
+		file:                         template + "pinned" + issuerRef + defaultIssuer + "\n",
+		"templates/configured.yaml":  template + "configured" + issuerRef + `{{ include "issuer.name" . | quote }}` + "\n",
+		"templates/conditional.yaml": conditional,
+		"templates/_helpers.tpl": `{{ define "issuer.name" }}{{ default "` + defaultIssuer + `" .Values.customIssuer }}{{ end }}` +
+			`{{ define "issuer.base" }}{{ default "letsencrypt" .Values.customIssuer }}{{ end }}`,
+	}
+
+	for _, tc := range []struct{ name, custom, expected string }{
+		{"built-in fallback", "", defaultIssuer},
+		{"custom override", "company-ca", "company-ca"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := renderedTemplateTextModule(t, files, map[string]any{"customIssuer": tc.custom})
+			certs := collectStoreObjectsByKind(m, "Certificate")
+			require.Len(t, certs, 3)
+
+			resolved := make(map[string]string, len(certs))
+			for _, cert := range certs {
+				issuer, found, err := unstructured.NestedString(cert.Unstructured.Object, "spec", "issuerRef", "name")
+				require.NoError(t, err)
+				require.True(t, found)
+
+				resolved[cert.Unstructured.GetName()] = issuer
+			}
+
+			require.Equal(t, map[string]string{"pinned": defaultIssuer, "configured": tc.expected, "conditional": tc.expected}, resolved)
+
+			errs := errors.NewLintRuleErrorsList()
+			NewCertificateGatewayIssuerRule(nil, m, errs).Check(t.Context())
+			found := errs.GetErrors()
+			require.Len(t, found, 1, "only the pinned template ignores the configured issuer")
+			require.Equal(t, file, found[0].FilePath)
+			require.Equal(t, defaultIssuer, found[0].ObjectValue)
+		})
+	}
+}
+
 func TestCertificateGatewayIssuerRule_Check(t *testing.T) {
 	const forbidden = `{{- $moduleGateway := dict }}
 {{- if $moduleGateway }}
@@ -301,12 +462,15 @@ spec:
 		expectedFiles []string
 	}{
 		{
-			name: "reports hardcoded issuer in a template that is not rendered",
+			name: "checks hidden module templates but not ignored files or dependencies",
 			templateFiles: map[string]string{
-				"templates/gateway/certificate.yaml": forbidden,
-				"templates/_helpers.tpl":             `{{- define "noop" }}{{- end }}`,
+				".helmignore":                                    "/templates/ignored.yaml\n",
+				"templates/ignored.yaml":                         forbidden,
+				"templates/certificate.yaml":                     forbidden,
+				"charts/site/Chart.yaml":                         "apiVersion: v2\nname: site\nversion: 1.0.0\n",
+				"charts/site/templates/gateway/certificate.yaml": forbidden,
 			},
-			expectedFiles: []string{"templates/gateway/certificate.yaml"},
+			expectedFiles: []string{"templates/certificate.yaml"},
 		},
 		{
 			name: "skips excluded certificate",
@@ -325,20 +489,15 @@ spec:
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			modulePath := t.TempDir()
-
-			for filePath, content := range tt.templateFiles {
-				fullPath := filepath.Join(modulePath, filePath)
-				require.NoError(t, os.MkdirAll(filepath.Dir(fullPath), 0o755))
-				require.NoError(t, os.WriteFile(fullPath, []byte(content), 0o600))
-			}
-
-			mc := minimock.NewController(t)
-			mockModule := mocks.NewModuleMock(mc)
-			mockModule.GetPathMock.Return(modulePath)
+			c, err := modules.LoadModuleAsChart("my-module", writeTemplatesModule(t, tt.templateFiles))
+			require.NoError(t, err)
+			m := templateTextModule(t, nil)
+			m.GetChartMock.Return(c)
+			renderTemplateTextModule(t, m, nil)
+			require.Empty(t, m.GetStorage())
 
 			errorList := errors.NewLintRuleErrorsList()
-			NewCertificateGatewayIssuerRule(tt.excludeRules, mockModule, errorList).Check(t.Context())
+			NewCertificateGatewayIssuerRule(tt.excludeRules, m, errorList).Check(t.Context())
 
 			errs := errorList.GetErrors()
 			require.Len(t, errs, len(tt.expectedFiles))

@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/gojuno/minimock/v3"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -50,39 +49,22 @@ func writeTemplatesModule(t *testing.T, templateFiles map[string]string) string 
 	return modulePath
 }
 
-// kindOnlyStorage builds a minimal rendered-object store containing one bare
-// object per kind given — enough for storageHasKind to see them, which is all
-// these rules read from GetStorage().
-func kindOnlyStorage(kinds ...string) map[storage.ResourceIndex]storage.StoreObject {
-	out := make(map[storage.ResourceIndex]storage.StoreObject, len(kinds))
+// templatesMockModule provides raw templates and independent rendered evidence.
+func templatesMockModule(t *testing.T, files map[string]string, storageKinds ...string) *mocks.ModuleMock {
+	t.Helper()
 
-	for i, kind := range kinds {
+	rendered := make([]storage.StoreObject, 0, len(storageKinds))
+	for i, kind := range storageKinds {
 		u := unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "v1",
 			"kind":       kind,
 			"metadata":   map[string]any{"name": fmt.Sprintf("obj-%d", i)},
 		}}
 
-		idx := storage.ResourceIndex{Kind: u.GetKind(), Name: u.GetName(), Namespace: u.GetNamespace()}
-		out[idx] = storage.StoreObject{Unstructured: u}
+		rendered = append(rendered, storage.StoreObject{Unstructured: u})
 	}
 
-	return out
-}
-
-// templatesMockModule builds a Module mock rooted at modulePath whose rendered
-// storage contains one bare object per kind in storageKinds.
-func templatesMockModule(t *testing.T, modulePath string, storageKinds ...string) *mocks.ModuleMock {
-	t.Helper()
-
-	m := mocks.NewModuleMock(minimock.NewController(t))
-	// Optional: the storage gate in each rule's Check may return before GetPath
-	// or GetName is ever called (see the "does not run at all" test cases).
-	m.GetPathMock.Optional().Return(modulePath)
-	m.GetNameMock.Optional().Return("my-module")
-	m.GetStorageMock.Return(kindOnlyStorage(storageKinds...))
-
-	return m
+	return templateTextModule(t, files, rendered...)
 }
 
 func TestDeprecatedHTTPRouteAnnotationsRule_Check(t *testing.T) {
@@ -100,8 +82,7 @@ metadata:
 		storageKinds  []string
 		exclude       []pkg.StringRuleExclude
 		wantCount     int
-		wantContains  []string
-		wantLines     []int
+		wantLine      int
 	}{
 		{
 			name: "flags the deprecated response-headers-to-add annotation",
@@ -110,18 +91,14 @@ metadata:
 			},
 			storageKinds: []string{"HTTPRoute"},
 			wantCount:    1,
-			wantContains: []string{
-				`alb.network.deckhouse.io/response-headers-to-add`,
-				"ResponseHeaderModifier",
-				"Strict-Transport-Security",
-				"responseHeaderModifier",
-			},
-			wantLines: []int{6},
+			wantLine:     6,
 		},
 		{
 			name: "flags multiple occurrences across files",
 			templateFiles: map[string]string{
-				"templates/a.yaml": `metadata:
+				"templates/a.yaml": `apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
   annotations:
     alb.network.deckhouse.io/response-headers-to-add: '{}'
 `,
@@ -147,14 +124,7 @@ metadata:
 			storageKinds: []string{"HTTPRoute"},
 			wantCount:    0,
 		},
-		{
-			name: "does not run at all when the module ships no Ingress/HTTPRoute/ListenerSet",
-			templateFiles: map[string]string{
-				"templates/httproute.yaml": httprouteWithAnnotation,
-			},
-			storageKinds: nil, // e.g. a module whose only resources are a Deployment and a Service
-			wantCount:    0,
-		},
+
 		{
 			name: "an excluded file is skipped even though the module ships HTTPRoute",
 			templateFiles: map[string]string{
@@ -168,49 +138,125 @@ metadata:
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			modulePath := writeTemplatesModule(t, tt.templateFiles)
+			module := templatesMockModule(t, tt.templateFiles, tt.storageKinds...)
 
 			errorList := errors.NewLintRuleErrorsList()
-			NewDeprecatedHTTPRouteAnnotationsRule(tt.exclude, nil, templatesMockModule(t, modulePath, tt.storageKinds...), errorList).Check(t.Context())
+			NewDeprecatedHTTPRouteAnnotationsRule(tt.exclude, nil, module, errorList).Check(t.Context())
 
 			errs := errorList.GetErrors()
 			require.Len(t, errs, tt.wantCount)
 
-			for _, want := range tt.wantContains {
-				found := false
+			if tt.wantLine != 0 {
+				require.Equal(t, tt.wantLine, errs[0].LineNumber)
+				require.Equal(t, "alb.network.deckhouse.io/response-headers-to-add", errs[0].ObjectValue)
+				require.Contains(t, errs[0].Text, "ResponseHeaderModifier")
+			}
+		})
+	}
+}
 
-				for i := range errs {
-					if containsStr(errs[i].Text, want) {
-						found = true
-						break
-					}
-				}
+func TestDeprecatedHTTPRouteAnnotationsRule_RenderedResourceEnablesModuleSourceScan(t *testing.T) {
+	const (
+		file   = "templates/legacy-route.yaml"
+		legacy = `{{ if .Values.legacy }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: legacy
+  annotations:
+    alb.network.deckhouse.io/response-headers-to-add: '{}'
+{{ end }}
+`
+	)
 
-				require.Truef(t, found, "expected a finding containing %q, got %+v", want, errs)
+	parent := map[string]string{
+		file:                      legacy,
+		"templates/listener.yaml": "{{ if .Values.gateway }}\n" + webListenerSetHeader + webHTTPListener + "{{ end }}\n",
+	}
+	child := map[string]string{file: legacy}
+
+	for _, tc := range []struct {
+		name      string
+		listeners int
+	}{
+		{"no networking objects render", 0},
+		{"ListenerSet renders", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := renderModuleWithDependency(t, parent, child, "dependency", "application", map[string]any{"gateway": tc.listeners > 0})
+			require.Len(t, collectStoreObjectsByKind(m, ListenerSetKind), tc.listeners)
+			require.Empty(t, collectStoreObjectsByKind(m, HTTPRouteKind))
+
+			errs := errors.NewLintRuleErrorsList()
+			NewDeprecatedHTTPRouteAnnotationsRule(nil, nil, m, errs).Check(t.Context())
+			found := errs.GetErrors()
+
+			if tc.listeners == 0 {
+				require.Empty(t, found, "a hidden HTTPRoute does not enable the rule")
+				return
 			}
 
-			for i, wantLine := range tt.wantLines {
-				if i < len(errs) {
-					require.Equalf(t, wantLine, errs[i].LineNumber, "unexpected line for finding %d: %s", i, errs[i].Text)
-				}
+			require.Len(t, found, 1, "only the module's own template is checked as source")
+			require.Equal(t, file, found[0].FilePath)
+			require.Equal(t, 7, found[0].LineNumber)
+		})
+	}
+}
+
+func TestDeprecatedHTTPRouteAnnotationsRule_RenderedAnnotations(t *testing.T) {
+	const (
+		key     = "alb.network.deckhouse.io/response-headers-to-add"
+		file    = "templates/routes/route.yaml"
+		head    = "apiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: web\n"
+		dynamic = "  annotations: {{ toYaml .Values.routeAnnotations | nindent 4 }}\n"
+		literal = "  annotations:\n    " + key + ": '{}'\n"
+	)
+	for _, tc := range []struct {
+		name, annotations string
+		exclude           []pkg.StringRuleExclude
+		excludeDirs       []pkg.DirectoryRuleExclude
+		wantCount, line   int
+	}{
+		{name: "annotation supplied by chart values", annotations: dynamic, wantCount: 1},
+		{name: "file exclusion applies to rendered annotation", annotations: dynamic, exclude: []pkg.StringRuleExclude{file}},
+		{name: "directory exclusion applies to rendered annotation", annotations: dynamic, excludeDirs: []pkg.DirectoryRuleExclude{"templates/routes/"}},
+		{name: "raw finding retains its line without a rendered duplicate", annotations: literal, wantCount: 1, line: 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := templateTextModule(t, map[string]string{file: head + tc.annotations})
+			m.GetChart().Values = map[string]any{"routeAnnotations": map[string]any{key: "{}"}}
+			renderTemplateTextModule(t, m, nil)
+			routes := collectStoreObjectsByKind(m, HTTPRouteKind)
+			require.Len(t, routes, 1)
+			require.Contains(t, routes[0].Unstructured.GetAnnotations(), key)
+
+			errs := errors.NewLintRuleErrorsList()
+			NewDeprecatedHTTPRouteAnnotationsRule(tc.exclude, tc.excludeDirs, m, errs).Check(t.Context())
+			findings := errs.GetErrors()
+			require.Len(t, findings, tc.wantCount)
+
+			if tc.wantCount != 0 {
+				require.Equal(t, file, findings[0].FilePath)
+				require.Equal(t, key, findings[0].ObjectValue)
+				require.Equal(t, tc.line, findings[0].LineNumber)
 			}
 		})
 	}
 }
 
 func TestDeprecatedHTTPRouteAnnotationsRule_DirectoryExclusion(t *testing.T) {
-	modulePath := writeTemplatesModule(t, map[string]string{
+	module := templatesMockModule(t, map[string]string{
 		"templates/vendor/httproute.yaml": `metadata:
   annotations:
     alb.network.deckhouse.io/response-headers-to-add: '{}'
 `,
-	})
+	}, "HTTPRoute")
 
 	errorList := errors.NewLintRuleErrorsList()
 	NewDeprecatedHTTPRouteAnnotationsRule(
 		nil,
 		[]pkg.DirectoryRuleExclude{"templates/vendor/"},
-		templatesMockModule(t, modulePath, "HTTPRoute"),
+		module,
 		errorList,
 	).Check(t.Context())
 

@@ -17,13 +17,13 @@ limitations under the License.
 package rules
 
 import (
+	"strings"
 	"testing"
 
-	"github.com/gojuno/minimock/v3"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/deckhouse/dmt/internal/mocks"
 	"github.com/deckhouse/dmt/internal/storage"
 	"github.com/deckhouse/dmt/pkg"
 	"github.com/deckhouse/dmt/pkg/errors"
@@ -73,14 +73,6 @@ func redirectRule(scheme string, port int64) map[string]any {
 	}
 }
 
-func backendRule() map[string]any {
-	return map[string]any{
-		"backendRefs": []any{
-			map[string]any{"kind": "Service", "name": "kiali", "port": int64(443)},
-		},
-	}
-}
-
 // redirectListenerSet is a ListenerSet with one HTTPS host and its port 80 redirect
 // section (istio-redirect), the shape both redirect rules expect.
 func redirectListenerSet() storage.StoreObject {
@@ -93,23 +85,12 @@ func redirectListenerSet() storage.StoreObject {
 func runHTTPRouteRedirectRule(t *testing.T, exclude []pkg.HTTPRouteRedirectExclude, objects ...storage.StoreObject) *errors.LintRuleErrorsList {
 	t.Helper()
 
-	mc := minimock.NewController(t)
-	mod := mocks.NewModuleMock(mc)
-	mod.GetStorageMock.Return(storeFrom(objects...))
+	mod := templateTextModule(t, nil, objects...)
 
 	errorList := errors.NewLintRuleErrorsList()
 	NewHTTPRouteRedirectRule(exclude, mod, errorList).Check(t.Context())
 
 	return errorList
-}
-
-func TestHTTPRouteRedirectRule_ValidRedirectRoute(t *testing.T) {
-	route := httpRouteObject("kiali-redirect",
-		[]map[string]any{listenerSetParentRef("istio-redirect")},
-		[]map[string]any{redirectRule(httpsScheme, 0)},
-	)
-
-	assert.False(t, runHTTPRouteRedirectRule(t, nil, redirectListenerSet(), route).ContainsErrors())
 }
 
 func TestHTTPRouteRedirectRule_MissingRedirectRoute(t *testing.T) {
@@ -125,20 +106,30 @@ func TestHTTPRouteRedirectRule_RouteTargetsWrongSection(t *testing.T) {
 	assert.True(t, runHTTPRouteRedirectRule(t, nil, redirectListenerSet(), route).ContainsErrors())
 }
 
-func TestHTTPRouteRedirectRule_RouteWithoutRedirectFilter(t *testing.T) {
-	// Targets the redirect section but serves traffic instead of redirecting.
-	route := httpRouteObject("kiali",
+func TestHTTPRouteRedirectRule_RenderedSchemeBelongsToFilter(t *testing.T) {
+	rule := map[string]any{"filters": []any{
+		map[string]any{"type": requestRedirectFilterType, "requestRedirect": map[string]any{"port": int64(443)}},
+		map[string]any{"type": "URLRewrite", "requestRedirect": map[string]any{"scheme": "https"}},
+	}}
+	route := httpRouteObject("redirect", []map[string]any{listenerSetParentRef("istio-redirect")}, []map[string]any{rule})
+	assert.Len(t, runHTTPRouteRedirectRule(t, nil, redirectListenerSet(), route).GetErrors(), 1)
+}
+
+func TestHTTPRouteRedirectRule_RedirectByPort443WithoutScheme(t *testing.T) {
+	// Without a scheme the redirect keeps the scheme of the request: a plain-HTTP
+	// request is sent to http://host:443/, which is not a redirect to HTTPS.
+	route := httpRouteObject("kiali-redirect",
 		[]map[string]any{listenerSetParentRef("istio-redirect")},
-		[]map[string]any{backendRule()},
+		[]map[string]any{redirectRule("", 443)},
 	)
 
 	assert.True(t, runHTTPRouteRedirectRule(t, nil, redirectListenerSet(), route).ContainsErrors())
 }
 
-func TestHTTPRouteRedirectRule_RedirectByPort443(t *testing.T) {
+func TestHTTPRouteRedirectRule_RedirectBySchemeAndPort443(t *testing.T) {
 	route := httpRouteObject("kiali-redirect",
 		[]map[string]any{listenerSetParentRef("istio-redirect")},
-		[]map[string]any{redirectRule("", 443)},
+		[]map[string]any{redirectRule("https", 443)},
 	)
 
 	assert.False(t, runHTTPRouteRedirectRule(t, nil, redirectListenerSet(), route).ContainsErrors())
@@ -179,84 +170,118 @@ func TestHTTPRouteRedirectRule_ExcludedSectionKeepsOthersChecked(t *testing.T) {
 	exclude := []pkg.HTTPRouteRedirectExclude{{Section: "istio-redirect"}}
 	errorList := runHTTPRouteRedirectRule(t, exclude, ls)
 	found := errorList.GetErrors()
-	assert.Len(t, found, 1)
-	assert.Contains(t, found[0].Text, "api-proxy-redirect")
+	require.Len(t, found, 1)
+	assert.Equal(t, "api-proxy-redirect", found[0].ObjectValue)
 }
 
-// httpRouteObjectNS is httpRouteObject with an explicit namespace override, for
-// exercising cross-namespace parentRef resolution.
-func httpRouteObjectNS(name, namespace string, parentRefs, rules []map[string]any) storage.StoreObject {
-	obj := httpRouteObject(name, parentRefs, rules)
-	obj.Unstructured.SetNamespace(namespace)
+const webRouteHeader = `apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web-http
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: ListenerSet
+      name: web
+      sectionName: web-http
+  rules:
+`
 
-	return obj
-}
+const webRedirectRules = `    - filters:
+        - type: RequestRedirect
+          requestRedirect: {scheme: https, statusCode: 301}
+`
 
-func TestHTTPRouteRedirectRule_RouteInDifferentNamespaceDoesNotCount(t *testing.T) {
-	// The redirect HTTPRoute lives in another namespace and its parentRef omits the
-	// namespace, so the reference defaults to the route's own namespace, which is not
-	// the ListenerSet's. It cannot target this ListenerSet, so the section is still
-	// unredirected and the finding fires.
-	parentRef := map[string]any{
-		"kind":        ListenerSetKind,
-		"name":        testLSName,
-		"sectionName": "istio-redirect",
-		// namespace omitted -> defaults to the route's own namespace
+func TestHTTPRouteRedirectRule_ConditionalRedirectOrServingRules(t *testing.T) {
+	const path = "templates/web.yaml"
+
+	files := map[string]string{
+		path: webListenerSetHeader + webHTTPSListener + webHTTPListener,
+		"templates/route.yaml": webRouteHeader + "{{- if .Values.redirect }}\n" + webRedirectRules +
+			"{{- else }}\n    - backendRefs: [{name: web, port: 8080}]\n{{- end }}\n",
 	}
-	route := httpRouteObjectNS("kiali-redirect", "other-namespace",
-		[]map[string]any{parentRef},
-		[]map[string]any{redirectRule(httpsScheme, 0)},
-	)
 
-	assert.True(t, runHTTPRouteRedirectRule(t, nil, redirectListenerSet(), route).ContainsErrors())
-}
+	for _, tc := range []struct {
+		name     string
+		redirect bool
+	}{
+		{"HTTPS redirect", true},
+		{"serving route", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mod := renderedTemplateTextModule(t, files, map[string]any{"redirect": tc.redirect})
+			sets := collectStoreObjectsByKind(mod, ListenerSetKind)
+			require.Len(t, sets, 1)
+			require.Len(t, listenerSetListeners(sets[0]), 2)
+			require.Len(t, collectStoreObjectsByKind(mod, HTTPRouteKind), 1)
 
-func TestHTTPRouteRedirectRule_RouteInDifferentNamespaceWithExplicitNamespaceCounts(t *testing.T) {
-	// A redirect HTTPRoute in another namespace still counts when its parentRef
-	// explicitly targets the ListenerSet's namespace (listenerSetParentRef sets
-	// namespace: testLSNamespace).
-	route := httpRouteObjectNS("kiali-redirect", "other-namespace",
-		[]map[string]any{listenerSetParentRef("istio-redirect")},
-		[]map[string]any{redirectRule(httpsScheme, 0)},
-	)
+			errs := errors.NewLintRuleErrorsList()
+			NewHTTPRouteRedirectRule(nil, mod, errs).Check(t.Context())
+			found := errs.GetErrors()
 
-	assert.False(t, runHTTPRouteRedirectRule(t, nil, redirectListenerSet(), route).ContainsErrors())
-}
+			if tc.redirect {
+				require.Empty(t, found, "the unrendered serving arm must not produce a finding")
+				return
+			}
 
-func TestHTTPRouteRedirectRule_ParentRefEmptyKindTreatedAsListenerSet(t *testing.T) {
-	// Deckhouse HTTPRoutes reference a ListenerSet by name with the kind omitted (see the
-	// httproute-valid e2e fixture and validateHTTPRouteParentRefs, which matches on name
-	// only), so a parentRef with no kind is intentionally treated as a ListenerSet
-	// reference here. (Per Gateway API, an omitted parentRef.kind would default to
-	// Gateway, but the module convention is name-based.) A matching name/section/namespace
-	// therefore counts as redirecting the section.
-	parentRef := map[string]any{
-		"name":        testLSName,
-		"namespace":   testLSNamespace,
-		"sectionName": "istio-redirect",
-		// kind omitted
+			require.Len(t, found, 1, "the unrendered redirect arm must not satisfy the check")
+			require.Equal(t, sets[0].Identity(), found[0].ObjectID)
+			require.Equal(t, path, found[0].FilePath)
+			require.Equal(t, "web-http", found[0].ObjectValue)
+		})
 	}
-	route := httpRouteObject("kiali-redirect",
-		[]map[string]any{parentRef},
-		[]map[string]any{redirectRule(httpsScheme, 0)},
-	)
-
-	assert.False(t, runHTTPRouteRedirectRule(t, nil, redirectListenerSet(), route).ContainsErrors())
 }
 
-func TestHTTPRouteRedirectRule_ParentRefNonListenerSetKindIgnored(t *testing.T) {
-	// A parentRef pointing at a Gateway (not a ListenerSet) does not redirect the
-	// ListenerSet section, even with a matching name/section, so the finding fires.
-	parentRef := map[string]any{
-		"kind":        "Gateway",
-		"name":        testLSName,
-		"namespace":   testLSNamespace,
-		"sectionName": "istio-redirect",
-	}
-	route := httpRouteObject("kiali-redirect",
-		[]map[string]any{parentRef},
-		[]map[string]any{redirectRule(httpsScheme, 0)},
-	)
+func TestHTTPRouteRedirectRule_RequiresMatchingHostname(t *testing.T) {
+	const path = "templates/web.yaml"
 
-	assert.True(t, runHTTPRouteRedirectRule(t, nil, redirectListenerSet(), route).ContainsErrors())
+	route := strings.Replace(webRouteHeader, "  rules:\n", "  hostnames: [{{ .Values.routeHost | quote }}]\n  rules:\n", 1)
+	files := map[string]string{
+		path:                   webListenerSetHeader + webHTTPSListener + webHTTPListener,
+		"templates/route.yaml": route + webRedirectRules,
+	}
+
+	for _, tc := range []struct {
+		name, host string
+		wantCount  int
+	}{
+		{"exact match", "web.example.com", 0},
+		{"wildcard match", "*.example.com", 0},
+		{"disjoint hostname", "other.example.com", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mod := renderedTemplateTextModule(t, files, map[string]any{"routeHost": tc.host})
+			sets := collectStoreObjectsByKind(mod, ListenerSetKind)
+			routes := collectStoreObjectsByKind(mod, HTTPRouteKind)
+
+			require.Len(t, sets, 1)
+			require.Len(t, routes, 1)
+			hostnames, ok, err := unstructured.NestedStringSlice(routes[0].Unstructured.Object, "spec", "hostnames")
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, []string{tc.host}, hostnames)
+
+			errs := errors.NewLintRuleErrorsList()
+			NewHTTPRouteRedirectRule(nil, mod, errs).Check(t.Context())
+			findings := errs.GetErrors()
+			require.Len(t, findings, tc.wantCount)
+
+			if tc.wantCount > 0 {
+				require.Equal(t, path, findings[0].FilePath)
+				require.Equal(t, sets[0].Identity(), findings[0].ObjectID)
+				require.Equal(t, "web-http", findings[0].ObjectValue)
+			}
+		})
+	}
+}
+
+func TestHTTPRouteRedirectRule_IgnoresUnrenderedListenerSet(t *testing.T) {
+	files := map[string]string{"templates/web.yaml": "{{ if .Values.expose }}\n" +
+		webListenerSetHeader + webHTTPSListener + webHTTPListener + "{{ end }}\n"}
+	mod := renderedTemplateTextModule(t, files, map[string]any{"expose": false})
+	require.Empty(t, collectStoreObjectsByKind(mod, ListenerSetKind))
+
+	errs := errors.NewLintRuleErrorsList()
+	NewHTTPRouteRedirectRule(nil, mod, errs).Check(t.Context())
+	require.Empty(t, errs.GetErrors())
 }

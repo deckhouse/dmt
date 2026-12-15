@@ -19,11 +19,10 @@ package rules
 import (
 	"testing"
 
-	"github.com/gojuno/minimock/v3"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/deckhouse/dmt/internal/mocks"
 	"github.com/deckhouse/dmt/internal/storage"
 	"github.com/deckhouse/dmt/pkg"
 	"github.com/deckhouse/dmt/pkg/errors"
@@ -38,8 +37,7 @@ func toAnySlice(items []map[string]any) []any {
 	return out
 }
 
-// Test ListenerSet identity. Fixed literals because these rules key on section
-// names, not on the ListenerSet name/namespace, so varying them adds nothing.
+// Default identity for rendered ListenerSet and HTTPRoute fixtures.
 const (
 	testLSName      = "istio"
 	testLSNamespace = "d8-istio"
@@ -59,7 +57,7 @@ func listenerSetObject(listeners []map[string]any) storage.StoreObject {
 func storeFrom(objects ...storage.StoreObject) map[storage.ResourceIndex]storage.StoreObject {
 	store := make(map[storage.ResourceIndex]storage.StoreObject, len(objects))
 	for _, obj := range objects {
-		store[storage.ResourceIndex{Kind: obj.Unstructured.GetKind(), Name: obj.Unstructured.GetName()}] = obj
+		store[storage.GetResourceIndex(obj)] = obj
 	}
 
 	return store
@@ -80,9 +78,7 @@ func httpRedirectListener(name, hostname string) map[string]any {
 func runListenerSetRedirectRule(t *testing.T, exclude []pkg.ListenerSetRedirectExclude, objects ...storage.StoreObject) *errors.LintRuleErrorsList {
 	t.Helper()
 
-	mc := minimock.NewController(t)
-	mod := mocks.NewModuleMock(mc)
-	mod.GetStorageMock.Return(storeFrom(objects...))
+	mod := templateTextModule(t, nil, objects...)
 
 	errorList := errors.NewLintRuleErrorsList()
 	NewListenerSetRedirectRule(exclude, mod, errorList).Check(t.Context())
@@ -99,12 +95,19 @@ func TestListenerSetRedirectRule_HTTPSWithMatchingHTTP(t *testing.T) {
 	assert.False(t, runListenerSetRedirectRule(t, nil, ls).ContainsErrors())
 }
 
-func TestListenerSetRedirectRule_HTTPSWithoutHTTP(t *testing.T) {
+func TestListenerSetRedirectRule_RequiresPort80ForTheSameHost(t *testing.T) {
+	wrongPort := httpRedirectListener("metadata-http-alt", "metadata.example.com")
+	wrongPort["port"] = int64(8080)
+
 	ls := listenerSetObject([]map[string]any{
 		httpsListener("istio-metadata", "metadata.example.com"),
+		httpRedirectListener("other-http", "other.example.com"),
+		wrongPort,
 	})
 
-	assert.True(t, runListenerSetRedirectRule(t, nil, ls).ContainsErrors())
+	found := runListenerSetRedirectRule(t, nil, ls).GetErrors()
+	require.Len(t, found, 1)
+	require.Equal(t, "istio-metadata", found[0].ObjectValue)
 }
 
 func TestListenerSetRedirectRule_HTTPOnlyHostNeedsNoRedirect(t *testing.T) {
@@ -127,6 +130,42 @@ func TestListenerSetRedirectRule_ReportsEachHostOnce(t *testing.T) {
 
 	errorList := runListenerSetRedirectRule(t, nil, ls)
 	assert.Len(t, errorList.GetErrors(), 1)
+}
+
+func TestListenerSetRedirectRule_ConditionalHTTPForUnconditionalHTTPS(t *testing.T) {
+	const path = "templates/web.yaml"
+
+	files := map[string]string{path: webListenerSetHeader + webHTTPSListener +
+		"    {{- if .Values.public }}\n" + webHTTPListener + "    {{- end }}\n"}
+
+	for _, tc := range []struct {
+		name   string
+		public bool
+	}{
+		{"both listeners render", true},
+		{"only HTTPS renders", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mod := renderedTemplateTextModule(t, files, map[string]any{"public": tc.public})
+			sets := collectStoreObjectsByKind(mod, ListenerSetKind)
+			require.Len(t, sets, 1)
+
+			errs := errors.NewLintRuleErrorsList()
+			NewListenerSetRedirectRule(nil, mod, errs).Check(t.Context())
+			found := errs.GetErrors()
+
+			if tc.public {
+				require.Empty(t, found, "the unrendered HTTPS-only configuration must not produce a finding")
+				return
+			}
+
+			require.Len(t, found, 1, "an unrendered port 80 listener must not satisfy the check")
+			require.Equal(t, sets[0].Identity(), found[0].ObjectID)
+			require.Equal(t, path, found[0].FilePath)
+			require.Equal(t, "web-https", found[0].ObjectValue)
+			require.Contains(t, found[0].Text, "web.example.com")
+		})
+	}
 }
 
 func TestListenerSetRedirectRule_ExcludedWholeListenerSet(t *testing.T) {

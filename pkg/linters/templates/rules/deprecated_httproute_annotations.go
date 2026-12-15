@@ -18,12 +18,10 @@ package rules
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
-	"github.com/deckhouse/dmt/internal/fsutils"
+	"github.com/deckhouse/dmt/internal/storage"
 	"github.com/deckhouse/dmt/pkg"
 	"github.com/deckhouse/dmt/pkg/errors"
 )
@@ -85,57 +83,58 @@ func NewDeprecatedHTTPRouteAnnotationsRule(excludeFileRules []pkg.StringRuleExcl
 
 var _ pkg.Rule = (*DeprecatedHTTPRouteAnnotationsRule)(nil)
 
-// Check scans every template file for the annotation keys in deprecatedAnnotations
-// and reports each occurrence, regardless of whether the key appears as a plain
-// YAML annotation or inside a Helm expression — the key text itself is what must
-// no longer be used.
-//
-// The rule only runs when the module actually renders an Ingress, HTTPRoute, or
-// ListenerSet: every entry in deprecatedAnnotations is specific to those
-// resources, so a module with none of them has nothing for this check to say.
+// Check looks for deprecated annotations on rendered networking resources and
+// scans the module's own templates for literal uses when one of those resources renders.
 func (r *DeprecatedHTTPRouteAnnotationsRule) Check(_ context.Context) {
-	m := r.module
+	var rendered []storage.StoreObject
 
-	if !storageHasKind(m, "Ingress", "HTTPRoute", "ListenerSet") {
+	for _, object := range r.module.GetStorage() {
+		switch object.Unstructured.GetKind() {
+		case IngressKind, HTTPRouteKind, ListenerSetKind:
+			rendered = append(rendered, object)
+		}
+	}
+
+	if len(rendered) == 0 {
 		return
 	}
 
-	templatesPath := filepath.Join(m.GetPath(), "templates")
-	if _, err := os.Stat(templatesPath); os.IsNotExist(err) {
-		return
-	}
+	type finding struct{ file, key string }
 
-	files := fsutils.GetFiles(templatesPath, true, fsutils.FilterFileByExtensions(".yaml", ".yml", ".tpl"))
+	rawReported := map[finding]bool{}
 
-	for _, filePath := range files {
-		relPath := fsutils.Rel(m.GetPath(), filePath)
-
+	for relPath, content := range rootManifestTemplates(r.module) {
 		if !r.Enabled(relPath) {
 			continue
 		}
 
-		content, err := os.ReadFile(filePath)
-		if err != nil {
-			r.errorList.WithFilePath(relPath).Errorf("Failed to read file: %v", err)
+		for _, annotation := range deprecatedAnnotations {
+			re := regexp.MustCompile(regexp.QuoteMeta(annotation.Key))
+			for _, loc := range re.FindAllIndex(content, -1) {
+				line := strings.Count(string(content[:loc[0]]), "\n") + 1
+				annotation.report(r.errorList.WithFilePath(relPath).WithLineNumber(line))
+				rawReported[finding{relPath, annotation.Key}] = true
+			}
+		}
+	}
+
+	for _, object := range rendered {
+		relPath := object.ShortPath()
+		if !r.Enabled(relPath) {
 			continue
 		}
 
-		r.checkContent(relPath, content)
+		annotations := object.Unstructured.GetAnnotations()
+		for _, annotation := range deprecatedAnnotations {
+			if _, present := annotations[annotation.Key]; present && !rawReported[finding{relPath, annotation.Key}] {
+				annotation.report(r.errorList.WithFilePath(relPath).WithObjectID(object.Identity()))
+			}
+		}
 	}
 }
 
-func (r *DeprecatedHTTPRouteAnnotationsRule) checkContent(relPath string, content []byte) {
-	for _, annotation := range deprecatedAnnotations {
-		re := regexp.MustCompile(regexp.QuoteMeta(annotation.Key))
-
-		for _, loc := range re.FindAllIndex(content, -1) {
-			line := strings.Count(string(content[:loc[0]]), "\n") + 1
-
-			r.errorList.WithFilePath(relPath).
-				WithLineNumber(line).
-				WithValue(annotation.Key).
-				Errorf("Annotation %q must not be used: %s. Add this filter to the relevant HTTPRoute rule instead:\n%s",
-					annotation.Key, annotation.Reason, annotation.Workaround)
-		}
-	}
+func (a deprecatedAnnotation) report(errorList *errors.LintRuleErrorsList) {
+	errorList.WithValue(a.Key).
+		Errorf("Annotation %q must not be used: %s. Add this filter to the relevant HTTPRoute rule instead:\n%s",
+			a.Key, a.Reason, a.Workaround)
 }

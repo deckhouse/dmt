@@ -18,12 +18,9 @@ package rules
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
-	"github.com/deckhouse/dmt/internal/fsutils"
 	"github.com/deckhouse/dmt/pkg"
 	"github.com/deckhouse/dmt/pkg/errors"
 )
@@ -52,14 +49,12 @@ const (
 )
 
 var (
-	certificateKindLineRe = regexp.MustCompile(`^\s*kind:\s*["']?Certificate["']?\s*$`)
+	certificateKindLineRe = kindLineRe("Certificate")
 	documentSeparatorRe   = regexp.MustCompile(`^---(\s.*)?$`)
 	issuerRefLineRe       = regexp.MustCompile(`^(\s*)issuerRef:\s*(.*)$`)
 	metadataLineRe        = regexp.MustCompile(`^(\s*)metadata:\s*$`)
 	nameLineRe            = regexp.MustCompile(`^(\s*)name:\s*(.*)$`)
 
-	// templateCommentRe matches a Helm comment action, {{/* ... */}} with optional trim markers.
-	templateCommentRe = regexp.MustCompile(`(?s)\{\{-?\s*/\*.*?\*/\s*-?\}\}`)
 	// templateAssignmentRe matches a variable declaration or assignment inside an action body
 	// (templateActionRe's capture): `$issuerName := ...` or `$issuerName = ...`. The right-hand
 	// side runs to the end of the action.
@@ -72,9 +67,8 @@ var (
 // printf "letsencrypt-gateway-%s", ...) ignores the issuer the cluster or the module configures
 // in https.certManager.clusterIssuerName.
 //
-// The rule scans the raw template text instead of the rendered objects, because Certificates
-// are usually wrapped in Helm conditionals (https mode, gateway or ingress enabled) that the
-// default values used for linting do not satisfy, so they never reach the rendered storage.
+// The rule scans the module's own template text, including conditional Certificates.
+// A rendered letsencrypt name cannot distinguish a pin from a configurable helper's default.
 type CertificateGatewayIssuerRule struct {
 	pkg.RuleMeta
 	pkg.KindRule
@@ -99,24 +93,7 @@ func NewCertificateGatewayIssuerRule(excludeRules []pkg.KindRuleExclude, m pkg.M
 var _ pkg.Rule = (*CertificateGatewayIssuerRule)(nil)
 
 func (r *CertificateGatewayIssuerRule) Check(_ context.Context) {
-	modulePath := r.module.GetPath()
-
-	templatesPath := filepath.Join(modulePath, "templates")
-	if _, err := os.Stat(templatesPath); os.IsNotExist(err) {
-		return
-	}
-
-	files := fsutils.GetFiles(templatesPath, true, fsutils.FilterFileByExtensions(".yaml", ".yml", ".tpl"))
-
-	for _, filePath := range files {
-		relPath := fsutils.Rel(modulePath, filePath)
-
-		content, err := os.ReadFile(filePath)
-		if err != nil {
-			r.errorList.WithFilePath(relPath).Errorf("Failed to read file: %v", err)
-			continue
-		}
-
+	for relPath, content := range rootManifestTemplates(r.module) {
 		for _, finding := range findHardcodedLetsencryptIssuers(string(content)) {
 			if !r.Enabled("Certificate", finding.certificateName) {
 				continue
@@ -154,11 +131,11 @@ type templateAssignment struct {
 // findHardcodedLetsencryptIssuers returns every issuerRef.name of every Certificate in a raw
 // template file that hardcodes a letsencrypt ClusterIssuer, either directly in the value or
 // through a template variable assigned a letsencrypt literal earlier in the file. Helm
-// conditionals are ignored on purpose, so Certificates that are not rendered with the default
+// conditions are not evaluated, so Certificates that are not rendered with the default
 // values are checked too.
 func findHardcodedLetsencryptIssuers(content string) []issuerFinding {
 	// Blank Helm comments out, keeping offsets and line numbers intact.
-	content = templateCommentRe.ReplaceAllStringFunc(content, blankKeepingNewlines)
+	content = string(withoutHelmComments([]byte(content)))
 
 	if !strings.Contains(content, letsencryptIssuer) {
 		return nil
@@ -176,24 +153,67 @@ func findHardcodedLetsencryptIssuers(content string) []issuerFinding {
 
 	var findings []issuerFinding
 
+	seen := make(map[issuerFinding]bool)
+	scan := func(view []string, start int) {
+		certificateName := documentMetadataName(view)
+		for _, ref := range documentIssuerNames(view) {
+			line := start + ref.line
+			if value, ok := hardcodedLetsencryptIssuer(ref.value, assignments, lineOffsets[line]); ok {
+				finding := issuerFinding{certificateName: certificateName, line: line + 1, value: value}
+				if !seen[finding] {
+					seen[finding] = true
+					findings = append(findings, finding)
+				}
+			}
+		}
+	}
+
+	var blocks [][]branchFrame
+
 	for _, doc := range splitDocuments(lines) {
-		if !documentIsCertificate(lines[doc.start:doc.end]) {
+		source := lines[doc.start:doc.end]
+		if documentIsCertificate(source) {
+			scan(source, doc.start)
 			continue
 		}
 
-		certificateName := documentMetadataName(lines[doc.start:doc.end])
-
-		for _, ref := range documentIssuerNames(lines, doc) {
-			value, ok := hardcodedLetsencryptIssuer(ref.value, assignments, lineOffsets[ref.line])
-			if !ok {
+		// An alternative resource can have a different root indentation. For
+		// each indented Certificate kind, drop only mutually exclusive lines;
+		// a compatible ConfigMap root still keeps a nested kind out of scope.
+		for i, line := range source {
+			kind := strings.TrimLeft(line, " \t")
+			if kind == line {
 				continue
 			}
 
-			findings = append(findings, issuerFinding{
-				certificateName: certificateName,
-				line:            ref.line + 1,
-				value:           value,
-			})
+			if i+1 < len(source) && leadingSpaces(source[i+1]) > leadingSpaces(line) {
+				kind += "\n" + source[i+1]
+			}
+
+			if !certificateKindLineRe.MatchString(kind) {
+				continue
+			}
+
+			if blocks == nil {
+				blocks = templateFileBlocks("", content)
+			}
+
+			arm := blocks[doc.start+i]
+			if len(arm) == 0 {
+				continue
+			}
+
+			view := make([]string, len(source))
+			for j, line := range source {
+				if !exclusiveBranches(arm, blocks[doc.start+j]) {
+					view[j] = line
+				}
+			}
+
+			// An opaque root output could contain the parent mapping of this kind.
+			if documentIsCertificate(view) && !hasRootTemplateOutput([]byte(strings.Join(view, "\n"))) {
+				scan(view, doc.start)
+			}
 		}
 	}
 
@@ -206,7 +226,16 @@ func findHardcodedLetsencryptIssuers(content string) []issuerFinding {
 func hardcodedLetsencryptIssuer(value string, assignments []templateAssignment, offset int) (string, bool) {
 	value = stripYAMLComment(value)
 
-	if strings.Contains(value, letsencryptIssuer) {
+	// A literal in an if/else condition is not part of the emitted issuer.
+	output := helmActionRe.ReplaceAllStringFunc(value, func(action string) string {
+		if nonOutputActionRe.MatchString(action) {
+			return " "
+		}
+
+		return action
+	})
+
+	if strings.Contains(output, letsencryptIssuer) {
 		return value, true
 	}
 
@@ -241,7 +270,7 @@ func hardcodedLetsencryptIssuer(value string, assignments []templateAssignment, 
 	}
 
 	var actions strings.Builder
-	for _, match := range templateActionRe.FindAllStringSubmatch(value, -1) {
+	for _, match := range templateActionRe.FindAllStringSubmatch(output, -1) {
 		actions.WriteString(match[1])
 		actions.WriteByte(' ')
 	}
@@ -291,13 +320,38 @@ func splitDocuments(lines []string) []lineRange {
 }
 
 func documentIsCertificate(lines []string) bool {
-	for _, line := range lines {
-		if certificateKindLineRe.MatchString(line) {
-			return true
+	content := strings.Join(lines, "\n")
+	if certificateKindLineRe.MatchString(content) {
+		return true
+	}
+
+	// A root mapping can be indented. Ignore Helm actions and YAML comments
+	// when measuring its indentation, but don't promote a nested kind field.
+	indent := len(content)
+	for line := range strings.SplitSeq(helmActionRe.ReplaceAllString(content, ""), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		indent = min(indent, leadingSpaces(line))
+		if indent == 0 {
+			return false
 		}
 	}
 
-	return false
+	if indent == len(content) {
+		return false
+	}
+
+	prefix := strings.Repeat(" ", indent)
+
+	var dedented strings.Builder
+	for _, line := range lines {
+		dedented.WriteString(strings.TrimPrefix(line, prefix))
+		dedented.WriteByte('\n')
+	}
+
+	return certificateKindLineRe.MatchString(dedented.String())
 }
 
 // documentMetadataName returns metadata.name of a document as written in the template.
@@ -328,11 +382,11 @@ type issuerNameRef struct {
 
 // documentIssuerNames returns every issuerRef.name value of a document. Names nested in Helm
 // conditionals inside the issuerRef block are all returned, as is an inline issuerRef value.
-func documentIssuerNames(lines []string, doc lineRange) []issuerNameRef {
+func documentIssuerNames(lines []string) []issuerNameRef {
 	var refs []issuerNameRef
 
-	for i := doc.start; i < doc.end; i++ {
-		match := issuerRefLineRe.FindStringSubmatch(lines[i])
+	for i, line := range lines {
+		match := issuerRefLineRe.FindStringSubmatch(line)
 		if match == nil {
 			continue
 		}
@@ -344,7 +398,7 @@ func documentIssuerNames(lines []string, doc lineRange) []issuerNameRef {
 
 		indent := len(match[1])
 
-		for j := i + 1; j < doc.end; j++ {
+		for j := i + 1; j < len(lines); j++ {
 			line := lines[j]
 			trimmed := strings.TrimSpace(line)
 
@@ -425,14 +479,4 @@ func stripYAMLComment(value string) string {
 	}
 
 	return strings.TrimSpace(value)
-}
-
-func blankKeepingNewlines(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\n' {
-			return r
-		}
-
-		return ' '
-	}, s)
 }

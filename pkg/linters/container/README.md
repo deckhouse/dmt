@@ -222,6 +222,8 @@ Enforces correct API versions for common resource types:
 | PodSecurityPolicy | `policy/v1beta1` |
 | NetworkPolicy | `networking.k8s.io/v1` |
 
+This rule checks the API version of each rendered object. Versions in unrendered Helm branches are unverified. Run lint with a `--values-file` that enables the configuration you want to check.
+
 **Why it matters:**
 
 Deprecated API versions will be removed in future Kubernetes releases, causing module deployment failures. Using current API versions ensures long-term compatibility.
