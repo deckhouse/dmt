@@ -1,0 +1,52 @@
+description: Split declarations, empty selectors and unstable projections still produce warnings with explicit error impact.
+module: module
+expectAbsent:
+  - linter: hooks
+    level: error
+  - linter: hooks
+    level: ignored
+expect:
+  # Only hooks are capped during the rollout.
+  - linter: module
+    rule: definition-file
+    level: error
+    textContains: "Field 'stage' is required"
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    count: 7
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "requires JqFilter"
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "Secret subscription requires"
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "non-deterministic jq function now"
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "unsafe .metadata.deletionTimestamp"
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "unsafe .metadata.managedFields entry field"
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "select explicit fields instead of a whole resource"
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "expected a non-empty projection"
+    count: 1

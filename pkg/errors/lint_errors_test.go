@@ -67,3 +67,23 @@ func Test_Errors(t *testing.T) {
 		t3.storage.GetErrors())
 	require.Len(t, t3.storage.GetErrors(), 1)
 }
+
+func TestWarningsOnlyIsScopedToCollectorBranch(t *testing.T) {
+	all := NewLintRuleErrorsList()
+	hooks := all.WithLinterID("hooks").WithWarningsOnly()
+
+	hooks.WithMaxLevel(new(pkg.Error)).Error("configured error")
+	hooks.WithMaxLevel(new(pkg.Ignored)).WithMaxLevel(nil).Errorf("mandatory %s", "rule")
+	hooks.Warn("existing warning")
+	hooks.WithMaxLevel(new(pkg.Ignored)).Error("disabled rule")
+	require.False(t, all.ContainsErrors())
+
+	all.WithLinterID("module").Error("unrelated error")
+	require.True(t, all.ContainsErrors())
+	got := all.GetErrors()
+	require.Len(t, got, 5)
+
+	for i, level := range []pkg.Level{pkg.Warn, pkg.Warn, pkg.Warn, pkg.Ignored, pkg.Error} {
+		require.Equal(t, level, got[i].Level)
+	}
+}

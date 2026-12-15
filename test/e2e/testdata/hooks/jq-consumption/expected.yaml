@@ -1,0 +1,37 @@
+description: The handler reads a missing JSON key, ignores a projected key, logs a version and only reads parts of status and data.
+module: module
+expectAbsent:
+  - linter: hooks
+    level: error
+  - linter: hooks
+    level: ignored
+expect:
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    count: 5
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "no direct handler reads found for projected fields extra"
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "handler reads \"isReady\""
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "unsafe .metadata.resourceVersion"
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "select the required .data keys"
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: 'output "status"'
+    count: 1

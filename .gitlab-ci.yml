@@ -9,8 +9,8 @@
 #   GH_TOKEN                release:github: GitHub token of deckhouse-BOaTswain (protected, masked and hidden)
 # Protected variables reach tag pipelines only when the v* tags are protected.
 #
-# dmt-verify:deckhouse clones deckhouse/deckhouse with CI_JOB_TOKEN. Needs: this project in the
-# deckhouse job token allowlist, and read access to deckhouse for whoever runs the pipeline.
+# Deckhouse and Stronghold clones use CI_JOB_TOKEN. Both projects must allow job tokens
+# from this project and grant read access to whoever runs the pipeline.
 #
 # Pipeline schedule (Build -> Pipeline schedules): trdl-build-check, "0 7 * * 1" on main.
 
@@ -37,6 +37,9 @@ variables:
   TEMPLATE_REF:
     value: main
     description: modules-template branch or tag for dmt-verify:modules-template
+  STRONGHOLD_REF:
+    value: main
+    description: stronghold branch or tag for dmt-verify:stronghold
   DMT_MATRIX:
     value: "false"
     options: ["false", "true"]
@@ -102,7 +105,7 @@ test:
   script:
     - make test
 
-# The dmt build from this branch lints the real deckhouse and modules-template without regressions.
+# Check for lint regressions in Deckhouse, modules-template and Stronghold using this branch's dmt.
 .dmt-verify:
   extends: .go
   needs: [golangci-lint, test]
@@ -128,7 +131,14 @@ dmt-verify:modules-template:
   script:
     - make build
     - git clone --depth 1 --branch "$TEMPLATE_REF" https://github.com/deckhouse/modules-template.git .modules-template
-    - DMT_BIN=./dmt SRC_DIR=.modules-template bash .gitlab/scripts/dmt-lint-modules-template.sh
+    - DMT_BIN=./dmt SRC_DIR=.modules-template bash .gitlab/scripts/dmt-lint-module.sh
+
+dmt-verify:stronghold:
+  extends: .dmt-verify
+  script:
+    - make build
+    - git clone --depth 1 --branch "$STRONGHOLD_REF" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/deckhouse/stronghold/stronghold.git" .stronghold
+    - DMT_BIN=./dmt SRC_DIR=.stronghold bash .gitlab/scripts/dmt-lint-module.sh
 
 # Reproduces the trdl server release build (trdl.yaml), so a broken release is caught before a tag
 # is pushed. Weekly too: the build fetches gox@latest and Go modules, so it can break without a change here.

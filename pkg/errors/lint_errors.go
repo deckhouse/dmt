@@ -106,7 +106,8 @@ type LintRuleErrorsList struct {
 	lineNumber int
 	fix        AutofixFunc
 
-	maxLevel *pkg.Level
+	maxLevel     *pkg.Level
+	warningsOnly bool
 }
 
 func NewLintRuleErrorsList() *LintRuleErrorsList {
@@ -128,6 +129,15 @@ func (l *LintRuleErrorsList) copy() *LintRuleErrorsList {
 	t := *l
 
 	return &t
+}
+
+// WithWarningsOnly caps errors on this branch of the collector, even when a
+// mandatory rule clears the configured impact with WithMaxLevel(nil).
+func (l *LintRuleErrorsList) WithWarningsOnly() *LintRuleErrorsList {
+	list := l.copy()
+	list.warningsOnly = true
+
+	return list
 }
 
 func (l *LintRuleErrorsList) WithMaxLevel(level *pkg.Level) *LintRuleErrorsList {
@@ -218,6 +228,10 @@ func (l *LintRuleErrorsList) add(str string, level pkg.Level) *LintRuleErrorsLis
 
 	if l.maxLevel != nil && *l.maxLevel < level {
 		level = *l.maxLevel
+	}
+
+	if l.warningsOnly && level == pkg.Error {
+		level = pkg.Warn
 	}
 
 	e := lintRuleError{

@@ -1,0 +1,22 @@
+description: An overlapping write and a duplicate watch are reported once each. Other targets and passive watches are excluded.
+module: module
+expectAbsent:
+  - linter: hooks
+    level: error
+  - linter: hooks
+    level: ignored
+expect:
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    count: 2
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "possible hook feedback loop: ConfigMap patch changes watched field data.enabled"
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "duplicate ConfigMap subscription"
+    count: 1

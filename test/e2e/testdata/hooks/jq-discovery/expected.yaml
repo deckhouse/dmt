@@ -1,0 +1,17 @@
+description: Only SDK registrations and their imported configs are checked across a nested Go module.
+module: module
+expectAbsent:
+  - linter: hooks
+    level: error
+  - linter: hooks
+    level: ignored
+expect:
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "unsafe .metadata.creationTimestamp"
+    count: 1

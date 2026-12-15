@@ -14,19 +14,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Lints the modules-template repository with a locally built dmt binary.
-# This verifies that changes in this repository do not break (or unexpectedly
-# change) linting of the reference module template.
+# Lints a standalone module with a locally built dmt binary.
 #
 # Required environment variables:
-#   SRC_DIR  - directory where modules-template is (or will be) checked out
+#   SRC_DIR  - module checkout directory
 # Optional:
 #   DMT_BIN  - dmt binary to use (default: "dmt" from PATH)
 
 set -euo pipefail
 
 DMT_BIN="${DMT_BIN:-dmt}"
-SRC_DIR="${SRC_DIR:?SRC_DIR (directory for modules-template checkout) is required}"
+SRC_DIR="${SRC_DIR:?SRC_DIR (module checkout directory) is required}"
 
 echo "Linting with: ${DMT_BIN}"
 "${DMT_BIN}" --version || true

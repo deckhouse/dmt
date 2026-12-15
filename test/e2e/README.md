@@ -58,7 +58,7 @@ kind: lint              # "lint" (default) or "conversions"
 module: module          # subdir to lint, defaults to "module"
 expectClean: false      # assert the run produced zero findings
 exhaustive: false       # assert there are NO findings beyond those listed
-expectPass:             # rules that must not produce any matching findings
+expectAbsent:             # rules that must not produce any matching findings
   - linter: container
     rule: object-namespace-labels
 expect:
@@ -77,7 +77,7 @@ Matching semantics:
 - `count` is the expected number of matching findings. `0` (or omitting it)
   means "at least one".
 - `expectClean: true` asserts the module produced no findings at all.
-- `expectPass` lists rules that must not produce any matching findings. `linter`
+- `expectAbsent` lists rules that must not produce any matching findings. `linter`
   is required; `rule`, `level` and `textContains` are optional filters using the
   same matching rules as `expect`.
 - `exhaustive: true` asserts that every produced finding is matched by some
@@ -128,6 +128,12 @@ go test ./test/e2e/ -run 'TestE2E/<linter>/<your-case>' -v
 | `rbac/scheme-legacy-with-declaration` | rbac linters `contract` and `sync` on a module that has rbac.yaml and still renders the legacy scheme (the legacy files are named) |
 | `rbac/scheme-dual` | rbac linters on a module whose templates carry both schemes behind the version gate of `rbacv2-migrate-module.sh` (silent; the gated files get no fix) |
 | `hooks/ingress` | hooks linter (Ingress without copy_custom_certificate hook) |
+| `hooks/jq-filter` | Mandatory subscription and selector warnings even with `hooks.impact: ignored` |
+| `hooks/jq-discovery` | Aliased registration in a nested Go module, imported configs and filters, unrelated registries and test files |
+| `hooks/jq-unsafe` | Split declarations, empty selectors, volatile jq functions and unsafe metadata with `hooks.impact: error` |
+| `hooks/jq-consumption` | Missing and unused JSON keys, partial status and data reads, version logging |
+| `hooks/jq-feedback` | Duplicate subscriptions, feedback from writes and exclusions for unrelated targets or disabled events |
+| `hooks/jq-valid` | Accepted age and version checks, complete status reads, serialized data, managed fields and count-only snapshots |
 | `openapi/bilingual` | openapi linter (missing doc-ru- translation, missing CRD module label) |
 | `images/werf` | images linter (werf fromImage not under base/) |
 | `documentation/missing-readme` | documentation linter `readme` (no docs/README.md) |

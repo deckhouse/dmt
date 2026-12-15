@@ -37,6 +37,10 @@ type Hooks struct {
 const ID = "hooks"
 
 func New(cfg *pkg.HooksLinterConfig, ruleIDs set.Set, m pkg.Module, errorList *errors.LintRuleErrorsList) *Hooks {
+	// TODO: Remove this temporary cap once modules have migrated to mandatory
+	// hook filters. Restore the error levels in test/e2e/testdata/hooks as well.
+	errorList = errorList.WithWarningsOnly()
+
 	return &Hooks{
 		name:      ID,
 		desc:      "Lint hooks",
@@ -57,11 +61,9 @@ func (h *Hooks) Lint(ctx context.Context) {
 func (h *Hooks) rules() []pkg.Rule {
 	m := h.module
 
-	// The rule gets the linter-level error list unchanged: cfg.Rules.HooksRule is
-	// fed from the linter impact (mapSimpleLinterRules in internal/modules), which
-	// New already applied, so scoping by it here would be a no-op.
 	return []pkg.Rule{
 		rules.NewHookRule(h.cfg, m, h.ErrorList.WithModule(m.GetName())),
+		rules.NewJQFilterRule(m, h.ErrorList.WithModule(m.GetName())),
 	}
 }
 

@@ -1,0 +1,35 @@
+description: SDK subscription warnings remain mandatory even when hooks.impact is ignored.
+module: module
+expectAbsent:
+  - linter: hooks
+    level: error
+  - linter: hooks
+    level: ignored
+expect:
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    count: 5
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "requires JqFilter"
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "unsafe .metadata.resourceVersion"
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "Node subscription watches the entire cluster"
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "Namespace subscription watches the entire cluster"
+    count: 1
+  - linter: hooks
+    rule: jq-filter
+    level: warn
+    textContains: "Pod subscription requires"
+    count: 1

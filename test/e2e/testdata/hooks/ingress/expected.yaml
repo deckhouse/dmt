@@ -5,5 +5,5 @@ module: module
 expect:
   - linter: hooks
     rule: ingress
-    level: error
+    level: warn
     textContains: "module does not have copy_custom_certificate hook"

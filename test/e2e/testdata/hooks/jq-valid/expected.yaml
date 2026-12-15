@@ -1,0 +1,4 @@
+description: Used metadata, complete typed status, serialized data and count-only snapshots pass without hook findings.
+module: module
+expectAbsent:
+  - linter: hooks

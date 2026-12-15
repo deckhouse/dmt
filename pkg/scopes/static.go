@@ -95,6 +95,7 @@ var staticRules = map[string]set.Set{
 	),
 	hooks.ID: set.New(
 		hooksrules.IngressRuleName,
+		hooksrules.JQFilterRuleName,
 	),
 	images.ID: set.New(
 		imagesrules.DistrolessRuleName,
