@@ -45,6 +45,7 @@ var configureChartLoader = sync.OnceFunc(func() {
 	// chart declares dependencies but ships no lock file. dmt only renders
 	// templates and never resolves remote dependencies, so this is noise.
 	loader.NoChartLockWarning = ""
+	common.ChartFileReader = chartReader{}
 
 	// nelm's chart loader also logs "found symbolic link in path: ..." via the
 	// standard log package for every symlink a module ships (helm_lib and friends).
