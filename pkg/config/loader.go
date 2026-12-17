@@ -137,7 +137,7 @@ func (l *Loader) parseConfig() error {
 			return nil
 		}
 
-		return fmt.Errorf("can't read viper config: %w", err)
+		return fmt.Errorf("can't read config file %q: %w", l.viper.ConfigFileUsed(), err)
 	}
 
 	err := l.setConfigDir()
@@ -147,7 +147,7 @@ func (l *Loader) parseConfig() error {
 
 	// Load configuration from all sources (flags, file).
 	if err = l.viper.Unmarshal(l.cfg, customDecoderHook()); err != nil {
-		return fmt.Errorf("can't unmarshal config by viper (flags, file): %w", err)
+		return fmt.Errorf("can't unmarshal config (flags, file %q): %w", l.viper.ConfigFileUsed(), err)
 	}
 
 	return nil

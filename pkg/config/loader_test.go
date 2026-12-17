@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/mitchellh/mapstructure"
@@ -81,26 +82,23 @@ func TestTemplatesExcludeRulesDecodeIngressExcludes(t *testing.T) {
 	require.Equal(t, DirectoryRuleExcludeList{"templates/legacy"}, excludeRules.IngressPaths.Directories)
 }
 
-func TestLoader_Load_InvalidYaml(t *testing.T) {
-	cfg := &testConfig{}
-	l := NewLoader(cfg, "")
-	l.viper = viper.New()
-	l.viper.SetConfigType("yaml")
-	l.viper.SetConfigName("invalidconfig")
+func TestLoader_Load_InvalidConfig(t *testing.T) {
+	for _, tt := range []struct {
+		name, content, wantErr string
+	}{
+		{"invalid YAML", "field1: value1\nfield2: : invalid\n", "yaml: line 2"},
+		{"invalid type", "field2: not_an_int\n", "field2"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, ".dmtlint.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(tt.content), 0600))
 
-	dir := t.TempDir()
-	l.viper.AddConfigPath(dir)
-
-	fileContent := []byte("field1: value1\nfield2: not_an_int\n")
-	filePath := dir + "/invalidconfig.yaml"
-	err := os.WriteFile(filePath, fileContent, 0600)
-	require.NoError(t, err, "failed to write config file")
-
-	l.viper.SetConfigFile(filePath)
-	err = l.viper.ReadInConfig()
-	require.NoError(t, err)
-	err = l.viper.Unmarshal(cfg)
-	assert.Error(t, err, "Should return error for invalid yaml type")
+			err := NewLoader(&testConfig{}, dir).Load()
+			require.ErrorContains(t, err, path)
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
 }
 
 func TestLoader_Load_NestedStruct(t *testing.T) {
