@@ -18,6 +18,7 @@ package values
 
 import (
 	"fmt"
+	"maps"
 
 	"dario.cat/mergo"
 	"github.com/go-openapi/spec"
@@ -25,6 +26,24 @@ import (
 
 	"github.com/deckhouse/dmt/internal/modules/values/schema/defaults"
 )
+
+const stubDockerConfig = "ZG9ja2VyY2Zn"
+
+// SchemaInput omits the offline-only registry injected by applyDigests.
+// Preserve declared registry fields and any non-stub data for validation.
+func SchemaInput(schema *spec.Schema, input any) any {
+	module, _ := input.(map[string]any)
+
+	registry, _ := module["registry"].(map[string]any)
+	if _, declared := schema.Properties["registry"]; declared || len(registry) != 1 || registry["dockercfg"] != stubDockerConfig {
+		return input
+	}
+
+	out := maps.Clone(module)
+	delete(out, "registry")
+
+	return out
+}
 
 func applyDigests(moduleName string, digests, helmValues map[string]any) {
 	moduleName = ModuleCamelName(moduleName)
@@ -39,7 +58,7 @@ func applyDigests(moduleName string, digests, helmValues map[string]any) {
 		},
 		moduleName: map[string]any{
 			"registry": map[string]any{
-				"dockercfg": "ZG9ja2VyY2Zn",
+				"dockercfg": stubDockerConfig,
 			},
 		},
 	}
@@ -95,6 +114,15 @@ func ComposeValuesFromSchemas(modulePath, moduleName string, globalSchema *spec.
 // generates the module values from the given openapi values schema file name
 // (e.g. "values_ce.yaml") instead of the default "values.yaml".
 func ComposeValuesFromSchemasForValuesFile(modulePath, moduleName string, globalSchema *spec.Schema, valuesFile string) (chartutil.Values, error) {
+	return composeForFile(modulePath, moduleName, globalSchema, valuesFile, defaults.Generate)
+}
+
+// ComposeMatrixValues keeps resource identities stable across matrix runs.
+func ComposeMatrixValues(modulePath, moduleName string, globalSchema *spec.Schema, valuesFile string) (chartutil.Values, error) {
+	return composeForFile(modulePath, moduleName, globalSchema, valuesFile, defaults.GenerateStable)
+}
+
+func composeForFile(modulePath, moduleName string, globalSchema *spec.Schema, valuesFile string, generate func(*spec.Schema) (map[string]any, error)) (chartutil.Values, error) {
 	if globalSchema == nil {
 		globalSchema = &spec.Schema{}
 	}
@@ -111,7 +139,7 @@ func ComposeValuesFromSchemasForValuesFile(modulePath, moduleName string, global
 	combinedSchema := spec.Schema{}
 	combinedSchema.Properties = map[string]spec.Schema{camelizedModuleName: moduleSchema, "global": *globalSchema}
 
-	rawValues, err := defaults.Generate(&combinedSchema)
+	rawValues, err := generate(&combinedSchema)
 	if err != nil {
 		return nil, fmt.Errorf("generate values: %w", err)
 	}

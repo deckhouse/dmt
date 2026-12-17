@@ -18,6 +18,7 @@ package matrix
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -48,7 +49,7 @@ func TestCombinations_FullCartesian(t *testing.T) {
 	seen := map[string]struct{}{}
 
 	for _, c := range combos {
-		k := comboKey(c)
+		k := fmt.Sprint(c)
 		if _, dup := seen[k]; dup {
 			t.Fatalf("duplicate combo %v", c)
 		}
@@ -96,4 +97,55 @@ func pairCovered(combos [][]int, i, j, vi, vj int) bool {
 	}
 
 	return false
+}
+
+func TestCartesianOverflowAndLazyPrefix(t *testing.T) {
+	axes := make([]Axis, 64)
+	for i := range axes {
+		axes[i].Values = []any{true, false}
+	}
+
+	if _, ok := cartesianSize(axes, int(^uint(0)>>1)); ok {
+		t.Fatal("overflowing product was accepted")
+	}
+	// This would require storing a million tuples before the first yield.
+	order := make([]int, 24)
+	for i := range order {
+		order[i] = len(order) - 1 - i
+	}
+
+	for id := range orderedCartesian(axes[:24], order, 1<<20) {
+		if id != 1 {
+			t.Fatalf("first ID = %d", id)
+		}
+
+		return
+	}
+
+	t.Fatal("no combination")
+}
+
+func TestPairwiseStablePrefixes(t *testing.T) {
+	axes := axesOfSize(2, 3, 2)
+
+	want := [][]int{
+		{1, 0, 0}, {0, 1, 0}, {0, 2, 0}, {0, 0, 1}, {0, 0, 0},
+		{1, 1, 0}, {1, 2, 0}, {1, 0, 1}, {0, 1, 1}, {0, 2, 1},
+	}
+	for n := 1; n <= len(want); n++ {
+		if got := pairwise(axes, n); !slices.EqualFunc(got, want[:n], slices.Equal[[]int]) {
+			t.Fatalf("limit %d: unexpected order %v", n, got)
+		}
+	}
+}
+
+// Ten axes and 99 overrides mirror the default budget on runtime-audit-engine.
+func BenchmarkPairwise(b *testing.B) {
+	axes := axesOfSize(2, 4, 2, 2, 2, 2, 5, 4, 2, 2)
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		pairwise(axes, 99)
+	}
 }

@@ -17,12 +17,16 @@ limitations under the License.
 package modules
 
 import (
+	"container/list"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/go-openapi/spec"
+	yamlv2 "go.yaml.in/yaml/v2"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"sigs.k8s.io/yaml"
 
@@ -100,6 +104,12 @@ var clusterScopedKinds = map[string]struct{}{
 	"RuntimeClass": {}, "ClusterIssuer": {},
 }
 
+// IsClusterScopedKind reports whether kind is a known cluster-scoped kind.
+func IsClusterScopedKind(kind string) bool {
+	_, ok := clusterScopedKinds[kind]
+	return ok
+}
+
 // restoreStrippedNamespace re-attaches the module's namespace to a namespaced object
 // that nelm rendered without one. nelm drops metadata.namespace whenever it equals
 // the release namespace (as a real install does — the namespace is then implied), but
@@ -113,7 +123,7 @@ func restoreStrippedNamespace(obj render.Object, namespace string) {
 		return
 	}
 
-	if _, clusterScoped := clusterScopedKinds[obj.GetKind()]; clusterScoped {
+	if IsClusterScopedKind(obj.GetKind()) {
 		return
 	}
 
@@ -177,22 +187,143 @@ func renderModuleFiles(mod *Module, vals map[string]any) (map[string]string, err
 		return nil, fmt.Errorf("render module: %w", err)
 	}
 
-	files := make(map[string]string, len(objects))
+	return ManifestFiles(objects)
+}
+
+// ManifestFiles groups rendered objects by source template in document order.
+func ManifestFiles(objects []render.Object) (map[string]string, error) {
+	return new(ManifestEncoder).Files(objects)
+}
+
+// ManifestEncoder reuses JSON-to-YAML conversions within one edition.
+// A document can recur after several profiles or be absent from a batch
+// because the whole file was cached. Keep recent documents across those gaps.
+// Use serially and do not copy the encoder after the first call to Files.
+type ManifestEncoder struct {
+	documents map[string]*list.Element
+	recent    list.List
+	bytes     int
+}
+
+type encodedManifest struct {
+	key, text string
+}
+
+func (e *ManifestEncoder) remember(raw []byte, text string) {
+	size := len(raw) + len(text)
+	if size > 64<<10 {
+		return
+	}
+
+	if e.documents == nil {
+		e.documents = make(map[string]*list.Element)
+	}
+
+	for e.bytes+size > 1<<20 || len(e.documents) >= 256 {
+		oldest := e.recent.Remove(e.recent.Back()).(encodedManifest)
+		delete(e.documents, oldest.key)
+		e.bytes -= len(oldest.key) + len(oldest.text)
+	}
+
+	key := string(raw)
+	e.documents[key] = e.recent.PushFront(encodedManifest{key: key, text: text})
+	e.bytes += size
+}
+
+func (e *ManifestEncoder) Files(objects []render.Object) (map[string]string, error) {
+	documents := make(map[string][]string)
 
 	for _, obj := range objects {
-		data, err := yaml.Marshal(obj.Object)
+		raw, err := json.Marshal(obj.Object)
 		if err != nil {
 			return nil, fmt.Errorf("marshal manifest %q: %w", obj.FilePath, err)
 		}
 
-		if existing := files[obj.FilePath]; existing != "" {
-			files[obj.FilePath] = existing + "---\n" + string(data)
+		var text string
 
-			continue
+		if hit := e.documents[string(raw)]; hit != nil {
+			e.recent.MoveToFront(hit)
+			text = hit.Value.(encodedManifest).text
+		} else {
+			// JSONToYAML would decode raw with yaml.v2, then call this
+			// same marshaler. Skip reconstructing an equivalent tree.
+			var data []byte
+			if plainManifest(obj.Object, 0) {
+				data, err = yamlv2.Marshal(obj.Object)
+			} else {
+				data, err = yaml.JSONToYAML(raw)
+			}
+
+			if err != nil {
+				return nil, fmt.Errorf("encode manifest %q: %w", obj.FilePath, err)
+			}
+
+			text = string(data)
+			e.remember(raw, text)
 		}
 
-		files[obj.FilePath] = string(data)
+		documents[obj.FilePath] = append(documents[obj.FilePath], text)
+	}
+
+	files := make(map[string]string, len(documents))
+	for file, docs := range documents {
+		files[file] = strings.Join(docs, "---\n")
 	}
 
 	return files, nil
+}
+
+// Keep the original conversion for numbers with ambiguous formatting,
+// typed nil collections, custom JSON types and unusual YAML input.
+func plainManifest(value any, depth int) bool {
+	if depth > 128 {
+		return false
+	}
+
+	switch v := value.(type) {
+	case nil, bool, int64, int:
+		return true
+	case string:
+		return plainString(v)
+	case map[string]any:
+		if v == nil {
+			return false
+		}
+
+		for k, item := range v {
+			// A JSON escape can take six bytes. Preserve the YAML parser's
+			// 1024-character simple key limit, including the surrounding quotes.
+			if len(k) > (1024-2)/6 || !plainString(k) || !plainManifest(item, depth+1) {
+				return false
+			}
+		}
+
+		return true
+	case []any:
+		if v == nil {
+			return false
+		}
+
+		for _, item := range v {
+			if !plainManifest(item, depth+1) {
+				return false
+			}
+		}
+
+		return true
+	}
+
+	return false
+}
+
+func plainString(s string) bool {
+	for _, r := range s {
+		// YAML v2 rejects most C1 control characters and folds U+0085.
+		// Leave malformed UTF-8 and non-BMP strings to the standard path.
+		if (r >= 0x7f && r <= 0x9f) || r >= 0xfffd {
+			return false
+		}
+	}
+
+	return true
 }

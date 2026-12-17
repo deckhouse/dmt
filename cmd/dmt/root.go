@@ -35,7 +35,6 @@ import (
 	"github.com/deckhouse/dmt/internal/bootstrap"
 	"github.com/deckhouse/dmt/internal/flags"
 	"github.com/deckhouse/dmt/internal/fsutils"
-	"github.com/deckhouse/dmt/internal/rendercmd"
 	"github.com/deckhouse/dmt/internal/sources/remote"
 	"github.com/deckhouse/dmt/internal/sources/static"
 	"github.com/deckhouse/dmt/internal/test"
@@ -236,40 +235,10 @@ committed 'expected.yaml' snapshot. Use --update to (re)generate snapshots.`,
 	testCmd.AddCommand(conversionsCmd)
 	testCmd.AddCommand(templatesCmd)
 
-	var renderOutput string
-
-	renderCmd := &cobra.Command{
-		Use:   "render [module-path]",
-		Short: "Render Deckhouse module templates",
-		Long: `Finds all modules under the given path (including subdirectories) and renders
-each module's templates from its 'templates' directory using values generated
-from the module's openapi schemas ('openapi/config-values.yaml' and
-'openapi/values.yaml', if present).
-
-By default the output is written into a 'rendered' directory at each module
-root. When --output is set, the output is instead written into
-'<output>/rendered/<module-name>/<edition>/', where the module name is taken
-from the module's 'module.yaml' and editions follow the
-'openapi/values_<edition>.yaml' convention (with 'default' for
-'openapi/values.yaml').`,
-		Args:         cobra.RangeArgs(0, 1),
-		SilenceUsage: true,
-		RunE: func(_ *cobra.Command, args []string) error {
-			var dir = "."
-			if len(args) > 0 {
-				dir = args[0]
-			}
-
-			return rendercmd.Render(dir, renderOutput)
-		},
-	}
-	renderCmd.Flags().StringVarP(&renderOutput, "output", "o", "",
-		"directory to write the rendered output into (created if absent; a 'rendered' subdirectory is created inside it)")
-
 	rootCmd.AddCommand(lintCmd)
 	rootCmd.AddCommand(bootstrapCmd)
 	rootCmd.AddCommand(testCmd)
-	rootCmd.AddCommand(renderCmd)
+	rootCmd.AddCommand(newRenderCommand(), newInventoryCommand())
 	rootCmd.Flags().AddFlagSet(flags.InitDefaultFlagSet())
 
 	err := rootCmd.Execute()

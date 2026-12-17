@@ -36,10 +36,14 @@ package matrix
 import (
 	"fmt"
 	"iter"
+	"math"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/go-openapi/spec"
+	"github.com/mohae/deepcopy"
 	"helm.sh/helm/v3/pkg/chartutil"
 
 	"github.com/deckhouse/dmt/internal/modules"
@@ -84,10 +88,6 @@ type Variant struct {
 // for the cartesian case, the pairwise set size otherwise), so callers can log
 // it before iterating.
 func Generate(modulePath, valuesFile string, limit int) (iter.Seq[Variant], int, error) {
-	if limit <= 0 {
-		limit = defaultLimit
-	}
-
 	camelName, err := moduleCamelName(modulePath)
 	if err != nil {
 		return nil, 0, err
@@ -98,16 +98,40 @@ func Generate(modulePath, valuesFile string, limit int) (iter.Seq[Variant], int,
 		return nil, 0, fmt.Errorf("load module values schema: %w", err)
 	}
 
-	axes := discoverAxes(schema)
-
-	// Always start with the default (no-override) render.
-	defaultVariant := Variant{Overrides: nil, Label: "default"}
-
-	if len(axes) == 0 {
-		return sliceSeq([]Variant{defaultVariant}), 1, nil
+	// Preserve the historical lint behavior of trying at least one override.
+	if limit == 1 {
+		limit = 2
 	}
 
-	comboSeq, comboCount := combinationsSeq(axes, max(1, limit-1))
+	seq, count, _ := FromSchema(schema, camelName, limit)
+
+	return seq, count, nil
+}
+
+// FromSchema is Generate for callers that already know the module's
+// .Values key and schema. The strategy describes the sweep, not Helm coverage.
+func FromSchema(schema *spec.Schema, camelName string, limit int) (iter.Seq[Variant], int, string) {
+	if limit <= 0 {
+		limit = defaultLimit
+	}
+
+	axes := discoverAxes(schema)
+
+	defaultVariant := Variant{Label: "default"}
+	if len(axes) == 0 {
+		return sliceSeq([]Variant{defaultVariant}), 1, "default"
+	}
+
+	if limit == 1 {
+		return sliceSeq([]Variant{defaultVariant}), 1, "limited"
+	}
+
+	strategy := "cartesian"
+	if _, fits := cartesianSize(axes, limit-1); !fits {
+		strategy = "pairwise"
+	}
+
+	comboSeq, comboCount := combinationsSeq(axes, limit-1)
 
 	seq := func(yield func(Variant) bool) {
 		if !yield(defaultVariant) {
@@ -124,7 +148,7 @@ func Generate(modulePath, valuesFile string, limit int) (iter.Seq[Variant], int,
 		}
 	}
 
-	return seq, comboCount + 1, nil
+	return seq, comboCount + 1, strategy
 }
 
 // discoverAxes walks a module values schema and collects one Axis per node that
@@ -146,12 +170,26 @@ func walkSchema(s *spec.Schema, path []string, axes *[]Axis) {
 	// each becomes a candidate value for the whole subtree. We still recurse into
 	// the node's properties afterwards so nested enums/booleans are varied too —
 	// every combination is exercised even when the author provided examples.
-	if nodeValues := collectNodeValues(s); len(nodeValues) > 1 {
+	nodeValues := collectNodeValues(s)
+	switch {
+	case len(nodeValues) > 1:
+		// Examples can describe only a subset of the allowed values.
+		alternatives := s.Enum
+		if len(alternatives) == 0 && s.Type.Contains("boolean") {
+			alternatives = []any{true, false}
+		}
+
+		for _, value := range alternatives {
+			if !slices.ContainsFunc(nodeValues, func(v any) bool { return reflect.DeepEqual(v, value) }) {
+				nodeValues = append(nodeValues, value)
+			}
+		}
+
 		addAxis(axes, path, nodeValues)
-	} else if len(s.Enum) > 1 {
+	case len(s.Enum) > 1:
 		addAxis(axes, path, append([]any{}, s.Enum...))
 		return // scalar leaf: nothing to recurse into
-	} else if s.Type.Contains("boolean") {
+	case s.Type.Contains("boolean"):
 		addAxis(axes, path, []any{true, false})
 		return // scalar leaf
 	}
@@ -169,7 +207,15 @@ func walkSchema(s *spec.Schema, path []string, axes *[]Axis) {
 func collectNodeValues(s *spec.Schema) []any {
 	var vals []any
 
-	vals = append(vals, schemaExamples(s)...)
+	for _, example := range schemaExamples(s) {
+		if obj, ok := example.(map[string]any); ok {
+			copied := deepcopy.Copy(obj).(map[string]any)
+			applyExampleDefaults(s, copied)
+			example = copied
+		}
+
+		vals = append(vals, example)
+	}
 
 	for i := range s.OneOf {
 		if v, ok := branchValue(s, &s.OneOf[i]); ok {
@@ -178,6 +224,44 @@ func collectNodeValues(s *spec.Schema) []any {
 	}
 
 	return vals
+}
+
+// A partial object example can replace a scalar default (e.g. false).
+// Populate its nested defaults before rendering, without changing the schema.
+func applyExampleDefaults(s *spec.Schema, obj map[string]any) {
+	if obj == nil {
+		return
+	}
+
+	for key, prop := range s.Properties {
+		if _, exists := obj[key]; !exists && prop.Default != nil {
+			obj[key] = deepcopy.Copy(prop.Default)
+		}
+
+		if child, ok := obj[key].(map[string]any); ok {
+			applyExampleDefaults(&prop, child)
+		}
+	}
+
+	// Only select a branch when the object type identifies it unambiguously.
+	var branch *spec.Schema
+
+	for i := range s.OneOf {
+		candidate := &s.OneOf[i]
+		if len(candidate.Type) != 0 && !candidate.Type.Contains("object") {
+			continue
+		}
+
+		if branch != nil {
+			return
+		}
+
+		branch = candidate
+	}
+
+	if branch != nil {
+		applyExampleDefaults(branch, obj)
+	}
 }
 
 // branchValue generates a representative value for a single oneOf branch by
@@ -199,7 +283,7 @@ func branchValue(parent, branch *spec.Schema) (any, bool) {
 		return nil, false
 	}
 
-	generated, err := defaults.Generate(&merged)
+	generated, err := defaults.GenerateStable(&merged)
 	if err != nil || len(generated) == 0 {
 		return nil, false
 	}
@@ -211,10 +295,8 @@ func branchValue(parent, branch *spec.Schema) (any, bool) {
 // properties can reference the same location), the values are merged rather than
 // dropped, so no variant is lost.
 func addAxis(axes *[]Axis, path []string, valuesList []any) {
-	target := pathString(path)
-
 	for i := range *axes {
-		if pathString((*axes)[i].Path) == target {
+		if slices.Equal((*axes)[i].Path, path) {
 			(*axes)[i].Values = append((*axes)[i].Values, valuesList...)
 			return
 		}
@@ -250,20 +332,33 @@ func schemaExamples(s *spec.Schema) []any {
 func buildOverride(camelName string, axes []Axis, combo []int) chartutil.Values {
 	moduleValues := map[string]any{}
 
-	// Apply shallower paths first so a whole-subtree value (e.g. a oneOf branch
-	// or an x-example at resourcesRequests) is written before a nested override
-	// (e.g. resourcesRequests.mode) that must land inside it.
-	order := make([]int, len(combo))
-	for i := range order {
-		order[i] = i
-	}
+	// walkSchema visits each subtree contiguously. Skip descendants of an
+	// explicitly selected non-object, but allow nested axes to override
+	// fields inherited from an ancestor's example.
+	var blocked []string
 
-	sort.SliceStable(order, func(a, b int) bool {
-		return len(axes[order[a]].Path) < len(axes[order[b]].Path)
-	})
+	for i, index := range combo {
+		path := axes[i].Path
+		if blocked != nil && len(path) > len(blocked) && slices.Equal(path[:len(blocked)], blocked) {
+			continue
+		}
 
-	for _, i := range order {
-		setPath(moduleValues, axes[i].Path, deepCopyValue(axes[i].Values[combo[i]]))
+		blocked = nil
+
+		value := deepCopyValue(axes[i].Values[index])
+		if len(path) == 0 {
+			if root, ok := value.(map[string]any); ok {
+				moduleValues = root
+			}
+
+			continue
+		}
+
+		setPath(moduleValues, path, value)
+
+		if _, ok := value.(map[string]any); !ok {
+			blocked = path
+		}
 	}
 
 	return chartutil.Values{camelName: moduleValues}
@@ -359,4 +454,146 @@ func sortedKeys(m map[string]spec.Schema) []string {
 	sort.Strings(keys)
 
 	return keys
+}
+
+// Override builds an independent values tree only when the caller needs it.
+type Override func() chartutil.Values
+
+// OrderedSweep preserves the sampled combinations, including object examples.
+// The caller supplies the remaining budget after branch-directed attempts.
+// Only reorder within that prefix so prioritizing flags cannot evict other
+// combinations. Return the original count including the default for budgeting.
+func OrderedSweep(schema *spec.Schema, key string, limit int) (func(int) iter.Seq2[int, Override], int, string) {
+	sweep, count, strategy, _ := OrderedSweepFiltered(schema, key, limit, 1, nil)
+	return sweep, count, strategy
+}
+
+// OrderedSweepFiltered fixes unused independent axes at their first value.
+// The last result reports whether the original pairwise sample filled the
+// budget, so branch-directed attempts keep their original priority.
+func OrderedSweepFiltered(schema *spec.Schema, key string, limit, profiles int, unused func([][]string) [][]string) (func(int) iter.Seq2[int, Override], int, string, bool) {
+	original := discoverAxes(schema)
+	if len(original) == 0 || limit <= 1 {
+		strategy := "default"
+		if len(original) != 0 {
+			strategy = "limited"
+		}
+
+		return func(int) iter.Seq2[int, Override] { return func(func(int, Override) bool) {} }, 1, strategy, false
+	}
+
+	axes, filtered := fixedAxes(original, unused)
+	count, fits := cartesianSize(axes, limit-1)
+	strategy := "cartesian"
+	saturated := false
+
+	var (
+		combos     [][]int
+		originalID func(int, []int) int
+	)
+
+	if _, ok := cartesianSize(original, limit-1); ok {
+		if filtered {
+			originalID = cartesianIDs(original)
+		}
+	} else {
+		size, pairID := pairwiseIDs(original)
+
+		saturated = size >= limit-1
+		if saturated || !fits || count > (limit-1)/max(1, profiles) {
+			strategy = "pairwise"
+			combos = pairwise(axes, limit-1)
+			count = len(combos)
+		}
+
+		if filtered && size <= math.MaxInt-count {
+			originalID = pairID
+		}
+	}
+	// Keep original indices as public IDs, independent of execution order.
+	ranks := make([]int, len(axes))
+
+	order := make([]int, len(axes))
+	for i, a := range axes {
+		ranks[i] = axisRank(a)
+		order[i] = i
+	}
+
+	sort.SliceStable(order, func(i, j int) bool { return ranks[order[i]] > ranks[order[j]] })
+
+	return func(remaining int) iter.Seq2[int, Override] {
+		return func(yield func(int, Override) bool) {
+			if remaining <= 0 || count == 0 {
+				return
+			}
+
+			if strategy == "cartesian" {
+				for id, combo := range orderedCartesian(axes, order, remaining) {
+					if originalID != nil {
+						id = originalID(id, combo)
+					}
+
+					if !yield(id, func() chartutil.Values { return buildOverride(key, axes, combo) }) {
+						return
+					}
+				}
+
+				return
+			}
+			// Stable buckets over the selected prefix preserve its membership
+			// even when earlier targets consumed part of the limit.
+			type candidate struct {
+				index int
+				combo []int
+			}
+
+			var buckets [4][]candidate
+
+			for i, combo := range combos[:min(remaining, count)] {
+				id := i + 1
+				if originalID != nil {
+					id = originalID(id, combo)
+				}
+
+				rank := comboRank(ranks, combo) + 1
+				buckets[rank] = append(buckets[rank], candidate{id, combo})
+			}
+
+			for _, bucket := range buckets {
+				for _, c := range bucket {
+					if !yield(c.index, func() chartutil.Values { return buildOverride(key, axes, c.combo) }) {
+						return
+					}
+				}
+			}
+		}
+	}, count + 1, strategy, saturated
+}
+
+func axisRank(a Axis) int {
+	rank := 0
+
+	for _, v := range a.Values {
+		switch v.(type) {
+		case bool:
+		case map[string]any, []any, nil:
+			return 2
+		default:
+			rank = 1
+		}
+	}
+
+	return rank
+}
+
+func comboRank(ranks []int, indices []int) int {
+	rank := -1
+
+	for i, idx := range indices {
+		if idx != 0 {
+			rank = max(rank, ranks[i])
+		}
+	}
+
+	return rank
 }

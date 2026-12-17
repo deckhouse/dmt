@@ -24,10 +24,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	gitignore "github.com/monochromegane/go-gitignore"
 	"github.com/werf/nelm/v2/pkg/common"
+	"github.com/werf/nelm/v2/pkg/helm/pkg/chart/loader/archive"
 	"helm.sh/helm/v3/pkg/ignore"
 )
 
@@ -43,7 +45,16 @@ func (chartReader) LocateChart(_ context.Context, name string) (string, error) {
 	return path, nil
 }
 
-func (chartReader) ReadChartFile(_ context.Context, path string) ([]byte, error) {
+func (chartReader) ReadChartFile(ctx context.Context, path string) ([]byte, error) {
+	if path == valuesURI {
+		input, ok := ctx.Value(valuesKey{}).(*PreparedValues)
+		if !ok {
+			return nil, errors.New("missing prepared values")
+		}
+
+		return input.data, nil
+	}
+
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read chart file %q: %w", path, err)
@@ -75,7 +86,131 @@ func (chartReader) ChartIsDir(path string) (bool, error) {
 }
 
 func (chartReader) LoadChartDir(ctx context.Context, dir string) ([]*common.BufferedFile, error) {
+	if snapshot, ok := ctx.Value(snapshotKey{}).(*Snapshot); ok && snapshot.dir == dir {
+		storage := make([]common.BufferedFile, len(snapshot.files))
+
+		files := make([]*common.BufferedFile, len(snapshot.files))
+		for i, file := range snapshot.files {
+			// The loader may rewrite file names. Contents are read-only.
+			storage[i] = *file
+			files[i] = &storage[i]
+		}
+
+		return files, nil
+	}
+
 	return LoadChartFiles(ctx, dir)
+}
+
+// Snapshot fixes the input files of one strict matrix chart. Values and
+// capabilities remain per-render. Rule probes with extra templates use the
+// normal disk reader instead of this snapshot.
+type Snapshot struct {
+	dir   string
+	trace bool
+	files []*common.BufferedFile
+}
+
+// NeedsSerialRender guards nelm's on-disk dependency installation for
+// unbundled TypeScript charts, including unpacked dependencies.
+func (s *Snapshot) NeedsSerialRender() bool {
+	for _, file := range s.files {
+		for _, entry := range common.ChartTSEntryPoints {
+			prefix, ok := strings.CutSuffix(file.Name, common.ChartTSSourceDir+entry)
+			if ok && (prefix == "" || strings.HasPrefix(prefix, "charts/")) {
+				if !slices.ContainsFunc(s.files, func(other *common.BufferedFile) bool { return other.Name == prefix+common.ChartTSBundleFile }) {
+					return true
+				}
+			}
+		}
+	}
+
+	return false
+}
+
+type snapshotKey struct{}
+
+func Prepare(ctx context.Context, dir string, trace bool) (*Snapshot, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve chart: %w", err)
+	}
+
+	cleanup, err := injectImageStub(abs, trace)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	files, err := LoadChartFiles(ctx, abs)
+	if err != nil {
+		return nil, err
+	}
+
+	prepareStaticYAML(files)
+	files = expandHelpers(files)
+
+	return &Snapshot{dir: abs, trace: trace, files: files}, nil
+}
+
+// expandHelpers runs nelm's archive loader once per snapshot. Only expand a
+// single dependency made up of helper templates and documentation. Multiple
+// dependencies, runtime files, signatures and malformed archives stay on
+// nelm's normal path. Never write archive entries to the filesystem.
+func expandHelpers(files []*common.BufferedFile) []*common.BufferedFile {
+	index := -1
+
+	for i, f := range files {
+		name, ok := strings.CutPrefix(f.Name, "charts/")
+		if !ok {
+			continue
+		}
+
+		if index >= 0 || strings.Contains(name, "/") || !strings.HasSuffix(name, ".tgz") || strings.HasPrefix(name, "_") || strings.HasPrefix(name, ".") {
+			return files
+		}
+
+		index = i
+	}
+
+	if index < 0 {
+		return files
+	}
+
+	archiveFile := files[index]
+
+	entries, err := archive.LoadArchiveFiles(bytes.NewReader(archiveFile.Data))
+	if err != nil || len(entries) == 0 || len(entries) > 1024 {
+		return files
+	}
+	// Bound the amount retained for the lifetime of the matrix. Use an
+	// ordinary directory name so nelm selects the unpacked subchart loader.
+	budget := 2 << 20
+
+	for _, entry := range entries {
+		switch entry.Name {
+		case "Chart.yaml", "LICENSE", "README.md":
+		default:
+			if !strings.HasPrefix(entry.Name, "templates/_") || !strings.HasSuffix(entry.Name, ".tpl") {
+				return files
+			}
+		}
+
+		budget -= cap(entry.Data)
+		if budget < 0 {
+			return files
+		}
+	}
+
+	prefix := archiveFile.Name + ".unpacked/"
+	result := make([]*common.BufferedFile, 0, len(files)-1+len(entries))
+
+	result = append(result, files[:index]...)
+	for _, entry := range entries {
+		result = append(result, &common.BufferedFile{Name: prefix + entry.Name, Data: entry.Data})
+	}
+
+	return append(result, files[index+1:]...)
 }
 
 func runningInCI() bool {
@@ -149,6 +284,41 @@ var utf8bom = []byte{0xEF, 0xBB, 0xBF}
 // LoadChartFiles reads local chart files for offline linting. Keep large files
 // intact so templates can use .Files without an archive member size limit.
 func LoadChartFiles(ctx context.Context, dir string) ([]*common.BufferedFile, error) {
+	return loadChartFiles(ctx, dir, false)
+}
+
+// CopyChart snapshots the filtered chart before generating any matrix output.
+// This keeps the image stub out of the source tree and prevents earlier
+// variants from becoming visible via .Files on subsequent renders.
+func CopyChart(ctx context.Context, dir, dest string) error {
+	files, err := loadChartFiles(ctx, dir, true)
+	if err != nil {
+		return err
+	}
+
+	for _, f := range files {
+		if f.Name == ".gitignore" || f.Name == ".helmignore" {
+			continue
+		}
+
+		if !filepath.IsLocal(f.Name) {
+			return fmt.Errorf("invalid chart path %q", f.Name)
+		}
+
+		path := filepath.Join(dest, f.Name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			return fmt.Errorf("create chart directory: %w", err)
+		}
+
+		if err := os.WriteFile(path, f.Data, 0600); err != nil {
+			return fmt.Errorf("copy chart file: %w", err)
+		}
+	}
+
+	return nil
+}
+
+func loadChartFiles(ctx context.Context, dir string, skipOutput bool) ([]*common.BufferedFile, error) {
 	topdir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve chart directory %q: %w", dir, err)
@@ -186,6 +356,10 @@ func LoadChartFiles(ctx context.Context, dir string) ([]*common.BufferedFile, er
 
 		for _, entry := range entries {
 			name := filepath.ToSlash(filepath.Join(rel, entry.Name()))
+			if skipOutput && (name == "rendered" || name == "inventory") {
+				continue
+			}
+
 			if entry.Name() == ".git" || (name != "templates/"+imageStubFile && excluded(name, entry.IsDir())) {
 				continue
 			}

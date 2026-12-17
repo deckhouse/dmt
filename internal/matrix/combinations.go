@@ -19,8 +19,6 @@ package matrix
 import (
 	"iter"
 	"slices"
-	"strconv"
-	"strings"
 )
 
 // combinationsSeq returns a lazy sequence of index-tuples (one value index per
@@ -39,10 +37,7 @@ func combinationsSeq(axes []Axis, limit int) (iter.Seq[[]int], int) {
 		return cartesianSeq(axes), size
 	}
 
-	combos := pairwise(axes)
-	if len(combos) > limit {
-		combos = combos[:limit]
-	}
+	combos := pairwise(axes, limit)
 
 	return sliceSeq(combos), len(combos)
 }
@@ -71,10 +66,12 @@ func cartesianSize(axes []Axis, limit int) (int, bool) {
 	size := 1
 
 	for i := range axes {
-		size *= len(axes[i].Values)
-		if size > limit {
+		width := len(axes[i].Values)
+		if width == 0 || size > limit/width {
 			return 0, false
 		}
+
+		size *= width
 	}
 
 	return size, true
@@ -119,61 +116,110 @@ func cartesianSeq(axes []Axis) iter.Seq[[]int] {
 // all axis pairs. It is a simple, deterministic all-pairs construction: for each
 // pair of axes it emits a tuple pinning those two axes to each value
 // combination while leaving the rest at their first value. Duplicate tuples are
-// removed. This guarantees 2-way coverage, which is enough to reach resources
-// gated by two simultaneous conditions.
-func pairwise(axes []Axis) [][]int {
-	seen := map[string]struct{}{}
-
+// removed. Stop at the cap because even pairs can exhaust memory for large
+// schemas. A truncated sweep cannot guarantee 2-way coverage.
+func pairwise(axes []Axis, limit int) [][]int {
 	var combos [][]int
-
-	add := func(combo []int) {
-		key := comboKey(combo)
-		if _, dup := seen[key]; dup {
-			return
-		}
-
-		seen[key] = struct{}{}
-
-		combos = append(combos, combo)
-	}
 
 	base := make([]int, len(axes)) // all firsts
 
-	// Single-axis sweeps first: every value of every axis appears at least once.
+	// Every single on a fixed axis projects to base. Keep that tuple at
+	// the first such position so a capped prefix cannot lose it.
+	baseAdded := false
 	for i := range axes {
+		if len(axes[i].Values) == 1 && !baseAdded {
+			combos = append(combos, base)
+			baseAdded = true
+
+			if len(combos) == limit {
+				return combos
+			}
+		}
+
 		for v := 1; v < len(axes[i].Values); v++ {
 			combo := append([]int(nil), base...)
 			combo[i] = v
-			add(combo)
+			combos = append(combos, combo)
+
+			if len(combos) == limit {
+				return combos
+			}
 		}
 	}
 
-	// Then every pair of axes at every value combination.
+	// Preserve the original first-seen order: the first pair starts at
+	// (0, 0). All pairs with exactly one zero already appeared as singles.
+	if !baseAdded && (len(axes) >= 2 || len(combos) == 0) {
+		combos = append(combos, base)
+		if len(combos) == limit {
+			return combos
+		}
+	}
+
 	for i := range axes {
+		if len(axes[i].Values) == 1 {
+			continue
+		}
+
 		for j := i + 1; j < len(axes); j++ {
-			for vi := range axes[i].Values {
-				for vj := range axes[j].Values {
+			for vi := 1; vi < len(axes[i].Values); vi++ {
+				for vj := 1; vj < len(axes[j].Values); vj++ {
 					combo := append([]int(nil), base...)
 					combo[i] = vi
 					combo[j] = vj
-					add(combo)
+					combos = append(combos, combo)
+
+					if len(combos) == limit {
+						return combos
+					}
 				}
 			}
 		}
 	}
 
-	if len(combos) == 0 {
-		add(append([]int(nil), base...))
-	}
-
 	return combos
 }
 
-func comboKey(combo []int) string {
-	parts := make([]string, len(combo))
-	for i, v := range combo {
-		parts[i] = strconv.Itoa(v)
-	}
+// orderedCartesian visits a prefix in priority order without buffering it.
+// Each digit contributes its original mixed-radix stride to the stable ID.
+// All contributions are nonnegative, so a whole subtree can be skipped as
+// soon as its smallest possible index reaches the cap. The caller has
+// already checked that the complete product fits in an int.
+func orderedCartesian(axes []Axis, order []int, limit int) iter.Seq2[int, []int] {
+	return func(yield func(int, []int) bool) {
+		strides := make([]int, len(axes))
 
-	return strings.Join(parts, ",")
+		stride := 1
+		for i := len(axes) - 1; i >= 0; i-- {
+			strides[i] = stride
+			stride *= len(axes[i].Values)
+		}
+
+		digits := make([]int, len(axes))
+
+		var visit func(int, int) bool
+
+		visit = func(depth, index int) bool {
+			if depth == len(order) {
+				return yield(index+1, slices.Clone(digits))
+			}
+
+			axis := order[depth]
+			for digit := range axes[axis].Values {
+				id := index + digit*strides[axis]
+				if id >= limit {
+					break
+				}
+
+				digits[axis] = digit
+
+				if !visit(depth+1, id) {
+					return false
+				}
+			}
+
+			return true
+		}
+		visit(0, 0)
+	}
 }

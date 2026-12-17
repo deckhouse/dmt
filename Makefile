@@ -11,6 +11,9 @@ endif
 
 # Build
 
+# Match release builds and keep the mapped binary smaller on Linux.
+# Use make build CGO_ENABLED=1 for libc DNS or user lookups.
+build: export CGO_ENABLED ?= 0
 build: $(BINARY)
 .PHONY: build
 

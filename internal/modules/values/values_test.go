@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/go-openapi/spec"
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chartutil"
 )
 
@@ -159,4 +161,19 @@ func TestReadConfigFiles(t *testing.T) {
 	if err == nil {
 		t.Errorf("expected error for missing config, got nil")
 	}
+}
+
+func TestSchemaInputRetainsUserRegistry(t *testing.T) {
+	schema := &spec.Schema{}
+	module := map[string]any{"feature": true, "registry": map[string]any{"dockercfg": stubDockerConfig}}
+	require.Equal(t, map[string]any{"feature": true}, SchemaInput(schema, module))
+	require.Contains(t, module, "registry")
+
+	schema.Properties = spec.SchemaProperties{"registry": {}}
+	require.Equal(t, module, SchemaInput(schema, module))
+	schema.Properties = nil
+	module["registry"] = map[string]any{"dockercfg": "custom"}
+	require.Equal(t, module, SchemaInput(schema, module))
+	module["registry"] = map[string]any{"dockercfg": stubDockerConfig, "extra": true}
+	require.Equal(t, module, SchemaInput(schema, module))
 }

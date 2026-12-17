@@ -18,6 +18,7 @@ package render
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -34,7 +35,6 @@ import (
 	"github.com/werf/nelm/v2/pkg/common"
 	"github.com/werf/nelm/v2/pkg/helm/pkg/chart/loader"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
@@ -71,11 +71,18 @@ type Object struct {
 
 // Options configures Render.
 type Options struct {
+	Snapshot *Snapshot
+	// Strict returns template failures instead of dropping the failing template.
+	Strict bool
+	// Images requests an inventory-only digest trace when non-nil.
+	Images ImageIndex
 	// Path is the chart directory to render.
 	Path string
 	// Values is the .Values tree fed to the chart (not the full render context —
 	// action.ChartRender builds .Release/.Capabilities itself).
 	Values map[string]any
+	// Prepared replaces Values when several renders use the same input.
+	Prepared *PreparedValues
 	// ExtraAPIVersions extends .Capabilities.APIVersions (e.g. VPA, cert-manager,
 	// gateway kinds) so templates gating on them render offline.
 	ExtraAPIVersions []string
@@ -111,17 +118,40 @@ func Render(ctx context.Context, namespace, releaseName string, opts Options) ([
 		return nil, errors.New("helm chart must have a name")
 	}
 
-	cleanupStub, err := injectImageStub(opts.Path)
-	if err != nil {
-		return nil, err
-	}
-	defer cleanupStub()
+	if opts.Snapshot != nil {
+		if !opts.Strict || opts.Snapshot.dir != opts.Path || opts.Snapshot.trace != (opts.Images != nil) {
+			return nil, errors.New("mismatched render snapshot")
+		}
 
-	valuesFile, cleanup, err := writeTempValues(opts.Values)
-	if err != nil {
-		return nil, err
+		ctx = context.WithValue(ctx, snapshotKey{}, opts.Snapshot)
+	} else {
+		cleanupStub, err := injectImageStub(opts.Path, opts.Images != nil)
+		if err != nil {
+			return nil, err
+		}
+		defer cleanupStub()
 	}
-	defer cleanup()
+
+	input := opts.Prepared
+	if input == nil {
+		var err error
+
+		input, err = PrepareValues(opts.Values)
+		if err != nil {
+			return nil, err
+		}
+	} else if opts.Values != nil || input.data == nil {
+		return nil, errors.New("invalid or conflicting prepared values")
+	}
+
+	ctx = context.WithValue(ctx, valuesKey{}, input)
+
+	// nelm creates an unowned temporary directory when TempDirPath is empty.
+	tempDir, err := os.MkdirTemp("", "dmt-nelm-*")
+	if err != nil {
+		return nil, fmt.Errorf("create render workspace: %w", err)
+	}
+	defer os.RemoveAll(tempDir)
 
 	// Neutralized templates are restored once the render loop settles.
 	neutralizer := newTemplateNeutralizer(opts.Path)
@@ -132,7 +162,11 @@ func Render(ctx context.Context, namespace, releaseName string, opts Options) ([
 	for {
 		var renderErr error
 
-		res, renderErr = renderChart(ctx, namespace, releaseName, valuesFile, opts)
+		res, renderErr = renderChart(ctx, namespace, releaseName, tempDir, opts)
+		if opts.Strict && renderErr != nil {
+			return nil, renderErr
+		}
+
 		if renderErr == nil {
 			break
 		}
@@ -159,6 +193,14 @@ func Render(ctx context.Context, namespace, releaseName string, opts Options) ([
 		// drop the leading chart-name segment to match the on-disk layout.
 		_, relPath, _ := strings.Cut(r.FilePath, "/")
 
+		if opts.Images != nil && relPath == "templates/"+imageTraceFile {
+			if err := opts.Images.readTrace(Object{FilePath: relPath, Unstructured: r.Unstruct}); err != nil {
+				return nil, err
+			}
+
+			continue
+		}
+
 		objects = append(objects, Object{
 			FilePath:     relPath,
 			Unstructured: r.Unstruct,
@@ -172,7 +214,7 @@ func Render(ctx context.Context, namespace, releaseName string, opts Options) ([
 // init(), so no per-call logger juggling is needed here.
 func renderChart(
 	ctx context.Context,
-	namespace, releaseName, valuesFile string,
+	namespace, releaseName, tempDir string,
 	opts Options,
 ) (*action.ChartRenderResultV2, error) {
 	// nelm treats any path not starting with "/" or "." as a remote chart reference
@@ -184,6 +226,7 @@ func renderChart(
 
 	res, err := action.ChartRender(ctx, action.ChartRenderOptions{
 		Chart:                  chartPath,
+		TempDirPath:            tempDir,
 		DefaultChartName:       releaseName,
 		DefaultChartVersion:    defaultChartVersion,
 		DefaultChartAPIVersion: defaultChartAPIVersion,
@@ -193,8 +236,11 @@ func renderChart(
 		// OutputFilePath neutralises nelm's own stdout printer (OutputNoPrint is a
 		// no-op in ChartRender); we read res.Resources directly.
 		OutputFilePath: os.DevNull,
+		// nelm v2 filters its printer after building Resources. Select no
+		// manifests to avoid re-encoding every object to YAML for /dev/null.
+		ShowOnlyFiles: []string{os.DevNull},
 		ValuesOptions: common.ValuesOptions{
-			ValuesFiles: []string{valuesFile},
+			ValuesFiles: []string{valuesURI},
 		},
 	})
 	if err != nil {
@@ -204,37 +250,26 @@ func renderChart(
 	return res, nil
 }
 
-// writeTempValues marshals values to a temporary YAML file and returns its path
-// plus a cleanup func the caller must defer once the render is done. A nil map is
-// written as an empty document so action.ChartRender always receives a well-formed
-// values file. On error the returned cleanup is nil — there is nothing to remove.
-func writeTempValues(values map[string]any) (string, func(), error) {
+// PreparedValues holds one JSON document accepted by the YAML values loader.
+// Each Helm invocation decodes its own map, isolating template mutations.
+type PreparedValues struct{ data []byte }
+type valuesKey struct{}
+
+const valuesURI = "dmt-internal://variant.yaml"
+
+func PrepareValues(values map[string]any) (*PreparedValues, error) {
 	if values == nil {
 		values = map[string]any{}
 	}
 
-	data, err := yaml.Marshal(values)
+	// sigs.k8s.io/yaml.Marshal would first produce the same JSON, then
+	// decode and emit YAML just for the loader to decode it again.
+	data, err := json.Marshal(values)
 	if err != nil {
-		return "", nil, fmt.Errorf("marshal values: %w", err)
+		return nil, fmt.Errorf("marshal values: %w", err)
 	}
 
-	f, err := os.CreateTemp("", "dmt-values-*.yaml")
-	if err != nil {
-		return "", nil, fmt.Errorf("create temp values file: %w", err)
-	}
-
-	cleanup := func() { _ = os.Remove(f.Name()) }
-
-	_, writeErr := f.Write(data)
-	closeErr := f.Close()
-
-	if err := errors.Join(writeErr, closeErr); err != nil {
-		cleanup()
-
-		return "", nil, fmt.Errorf("write temp values file: %w", err)
-	}
-
-	return f.Name(), cleanup, nil
+	return &PreparedValues{data: data}, nil
 }
 
 // failingTemplateRe extracts the chart-relative template path from a nelm render

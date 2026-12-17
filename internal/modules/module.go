@@ -771,15 +771,15 @@ func NewRemoteModule(path, name string, linters *global.Linters) *Module {
 	}
 }
 
-func newModuleFromPath(path string) (*Module, error) {
+func moduleInfo(path string) (ModuleYaml, error) {
 	moduleYamlConfig, err := ParseModuleConfigFile(path)
 	if err != nil {
-		return nil, err
+		return ModuleYaml{}, err
 	}
 
 	chartYamlConfig, err := ParseChartFile(path)
 	if err != nil {
-		return nil, err
+		return ModuleYaml{}, err
 	}
 
 	var info ModuleYaml
@@ -793,10 +793,25 @@ func newModuleFromPath(path string) (*Module, error) {
 		// fallback to the 'test' .namespace file
 		namespace := getNamespace(path)
 		if namespace == "" {
-			return nil, fmt.Errorf("module %q has no namespace", info.Name)
+			return ModuleYaml{}, fmt.Errorf("module %q has no namespace", info.Name)
 		}
 
 		info.Namespace = namespace
+	}
+
+	return info, nil
+}
+
+// ModuleNamespace returns the configured release namespace, including the .namespace fallback.
+func ModuleNamespace(path string) (string, error) {
+	info, err := moduleInfo(path)
+	return info.Namespace, err
+}
+
+func newModuleFromPath(path string) (*Module, error) {
+	info, err := moduleInfo(path)
+	if err != nil {
+		return nil, err
 	}
 
 	moduleChart, err := LoadModuleAsChart(info.Name, path)

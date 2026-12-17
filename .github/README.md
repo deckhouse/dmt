@@ -74,7 +74,8 @@ Quickly scaffold new Deckhouse modules with best practices:
 |---------|---------|---------------|
 | `lint` | Lint Deckhouse modules with the specialized linters | [Command Line Options](#lint-command) |
 | `bootstrap` | Scaffold a new Deckhouse module | [Command Line Options](#bootstrap-command) |
-| `render` | Render module templates to disk | [internal/render/README.md](/internal/render/README.md) |
+| `inventory` | Collect module resources and metadata | [internal/inventory/README.md](/internal/inventory/README.md) |
+| `render` | Render module templates to disk | [internal/rendercmd/README.md](/internal/rendercmd/README.md) |
 | `test` | Run module testers (`conversions`, `templates`) | [internal/test/README.md](/internal/test/README.md) |
 
 ---
@@ -426,14 +427,24 @@ dmt bootstrap my-module -r https://example.com/template.zip
 
 #### Render Command
 
-Renders each module's `templates/` directory using values generated from its OpenAPI schemas. See [internal/render/README.md](/internal/render/README.md) for the full output layout and edition handling.
+Renders each module's `templates/` directory using values generated from its OpenAPI schemas. See [internal/rendercmd/README.md](/internal/rendercmd/README.md) for the full output layout and edition handling.
 
 ```bash
 dmt render [module-path] [flags]
 ```
 
 **Flags:**
-- `--output, -o`: Directory to write rendered output into (default: a `rendered/` directory at each module root)
+- `--output, -o` sets the parent directory for `rendered/` and, when requested, `inventory/`. By default, DMT writes to each module root.
+- `--matrix` renders schema variants and built-in profiles and writes `coverage.json` for each edition.
+
+The following flags require `--matrix`.
+
+- `--matrix-limit` sets the automatic variant budget per edition (default 100, including the default render). Built-in profiles and named scenarios run separately.
+- `--scenarios` loads named overrides from a YAML file.
+- `--require-coverage` fails if any template branch outcome remains unconfirmed.
+- `--inventory` also collects all inventory sections.
+
+Check `strategy` in `coverage.json` to see whether DMT used Cartesian enumeration or pairwise sampling. A `-limited` suffix means the budget may truncate the sweep across profiles.
 
 **Examples:**
 ```bash
@@ -445,6 +456,24 @@ dmt render ./modules
 
 # Render all modules into a shared output directory
 dmt render ./modules --output ./build
+
+# Inspect OpenAPI variants and template branch coverage
+dmt render ./modules --matrix --matrix-limit 20 -o ./build
+
+# Write both manifests and inventory reports
+dmt render ./modules --matrix --inventory -o ./build
+```
+
+#### Inventory Command
+
+Collect resources, alerts, RBAC, web endpoints, network policies and container images across
+variants. For standalone inventory, DMT can reduce the matrix to the inputs
+that affect the collected data. See [the inventory reference](/internal/inventory/README.md)
+for eligibility, output fields, scenario files and coverage limitations.
+
+```bash
+dmt inventory ./modules -o ./build
+dmt inventory ./modules --only alerts,rbac --format json -o ./build
 ```
 
 #### Test Command

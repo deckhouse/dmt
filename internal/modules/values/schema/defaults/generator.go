@@ -22,6 +22,8 @@ package defaults
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"dario.cat/mergo"
 	"github.com/go-openapi/spec"
@@ -42,17 +44,28 @@ const (
 // Generate produces a values map from an openapi schema: it fills every property,
 // honoring `not` exclusions and x-examples along the way.
 func Generate(root *spec.Schema) (map[string]any, error) {
-	return synthesizeProperties(root)
+	return (&generator{}).synthesizeProperties(root)
 }
 
-func synthesizeProperties(tempNode *spec.Schema) (map[string]any, error) {
+// GenerateStable provides repeatable synthetic values for inventory and
+// matrix runs. A local sequence gives distinct samples to sibling fields.
+func GenerateStable(root *spec.Schema) (map[string]any, error) {
+	return (&generator{stable: true}).synthesizeProperties(root)
+}
+
+type generator struct {
+	stable bool
+	seed   int64
+}
+
+func (g *generator) synthesizeProperties(tempNode *spec.Schema) (map[string]any, error) {
 	if tempNode == nil {
 		return nil, nil
 	}
 
 	result := make(map[string]any)
-	for key := range tempNode.Properties {
-		if err := synthesizeProperty(key, ptr.To(tempNode.Properties[key]), result); err != nil {
+	for _, key := range slices.Sorted(maps.Keys(tempNode.Properties)) {
+		if err := g.synthesizeProperty(key, ptr.To(tempNode.Properties[key]), result); err != nil {
 			return nil, err
 		}
 	}
@@ -85,22 +98,22 @@ func dropExcluded(node *spec.Schema, result map[string]any) {
 	}
 }
 
-func synthesizeProperty(key string, prop *spec.Schema, result map[string]any) error {
+func (g *generator) synthesizeProperty(key string, prop *spec.Schema, result map[string]any) error {
 	switch {
 	case prop.Extensions[dmtDefault] != nil:
-		return synthesizeDefault(key, prop, dmtDefault, result)
+		return g.synthesizeDefault(key, prop, dmtDefault, result)
 	case prop.Extensions[exampleDefault] != nil:
-		return synthesizeDefault(key, prop, exampleDefault, result)
+		return g.synthesizeDefault(key, prop, exampleDefault, result)
 	case prop.Extensions[examplesDefault] != nil:
-		return synthesizeDefault(key, prop, examplesDefault, result)
+		return g.synthesizeDefault(key, prop, examplesDefault, result)
 	case len(prop.Enum) > 0:
 		synthesizeEnum(key, prop, result)
 	case prop.Type.Contains(objectKey):
-		return synthesizeObject(key, prop, result)
+		return g.synthesizeObject(key, prop, result)
 	case prop.Default != nil:
 		result[key] = prop.Default
 	case prop.Type.Contains(arrayObject) && prop.Items != nil && prop.Items.Schema != nil:
-		return synthesizeArray(key, prop, result)
+		return g.synthesizeArray(key, prop, result)
 	case prop.Type.Contains("integer"):
 		result[key] = 123
 	case prop.Type.Contains("number"):
@@ -108,19 +121,19 @@ func synthesizeProperty(key string, prop *spec.Schema, result map[string]any) er
 	case prop.Type.Contains("boolean"):
 		result[key] = true
 	case prop.Type.Contains("string"):
-		return synthesizeString(key, prop.Pattern, result)
+		return g.synthesizeString(key, prop.Pattern, result)
 	case len(prop.AllOf) > 0:
-		return synthesizeComposite(key, prop, prop.AllOf, result)
+		return g.synthesizeComposite(key, prop, prop.AllOf, result)
 	case len(prop.OneOf) > 0:
-		return synthesizeComposite(key, prop, prop.OneOf, result)
+		return g.synthesizeComposite(key, prop, prop.OneOf, result)
 	case len(prop.AnyOf) > 0:
-		return synthesizeComposite(key, prop, prop.AnyOf, result)
+		return g.synthesizeComposite(key, prop, prop.AnyOf, result)
 	}
 
 	return nil
 }
 
-func synthesizeString(key, pattern string, result map[string]any) error {
+func (g *generator) synthesizeString(key, pattern string, result map[string]any) error {
 	if pattern == "" {
 		// No pattern in the module's own values schema, so we invent a placeholder.
 		// Generate a lowercase kebab-case string (e.g. "abcd-efgh") rather than an
@@ -134,17 +147,22 @@ func synthesizeString(key, pattern string, result map[string]any) error {
 
 	const limit = 8
 
-	r, err := reggen.Generate(pattern, limit)
+	r, err := reggen.NewGenerator(pattern)
 	if err != nil {
 		return fmt.Errorf("generate value for pattern %q: %w", pattern, err)
 	}
 
-	result[key] = r
+	if g.stable {
+		g.seed++
+		r.SetSeed(g.seed)
+	}
+
+	result[key] = r.Generate(limit)
 
 	return nil
 }
 
-func synthesizeDefault(key string, prop *spec.Schema, extension string, result map[string]any) error {
+func (g *generator) synthesizeDefault(key string, prop *spec.Schema, extension string, result map[string]any) error {
 	def, ok := prop.Extensions[extension]
 	if !ok {
 		return nil
@@ -173,7 +191,7 @@ func synthesizeDefault(key string, prop *spec.Schema, extension string, result m
 	}
 
 	if prop.Type.Contains(objectKey) {
-		t, err := synthesizeProperties(prop)
+		t, err := g.synthesizeProperties(prop)
 		if err != nil {
 			return err
 		}
@@ -265,8 +283,8 @@ func synthesizeEnum(key string, prop *spec.Schema, result map[string]any) {
 	result[key] = t
 }
 
-func synthesizeObject(key string, prop *spec.Schema, result map[string]any) error {
-	t, err := synthesizeProperties(prop)
+func (g *generator) synthesizeObject(key string, prop *spec.Schema, result map[string]any) error {
+	t, err := g.synthesizeProperties(prop)
 	if err != nil {
 		return err
 	}
@@ -276,7 +294,7 @@ func synthesizeObject(key string, prop *spec.Schema, result map[string]any) erro
 	return nil
 }
 
-func synthesizeArray(key string, prop *spec.Schema, result map[string]any) error {
+func (g *generator) synthesizeArray(key string, prop *spec.Schema, result map[string]any) error {
 	if prop.Items.Schema.Default != nil {
 		result[key] = prop.Items.Schema.Default
 
@@ -284,7 +302,7 @@ func synthesizeArray(key string, prop *spec.Schema, result map[string]any) error
 	}
 
 	t := make(map[string]any)
-	if err := synthesizeProperty(key, prop.Items.Schema, t); err != nil {
+	if err := g.synthesizeProperty(key, prop.Items.Schema, t); err != nil {
 		return err
 	}
 
@@ -295,12 +313,12 @@ func synthesizeArray(key string, prop *spec.Schema, result map[string]any) error
 
 // synthesizeComposite fills a value for a oneOf/anyOf/allOf property by merging the
 // property with all of its branches' properties and generating from the result.
-func synthesizeComposite(key string, prop *spec.Schema, branches []spec.Schema, result map[string]any) error {
+func (g *generator) synthesizeComposite(key string, prop *spec.Schema, branches []spec.Schema, result map[string]any) error {
 	downwardSchema := deepcopy.Copy(prop).(*spec.Schema)
 	mergedSchema := mergeSchemas(downwardSchema, branches...)
 
 	if len(mergedSchema.Properties) > 0 {
-		t, err := synthesizeProperties(mergedSchema)
+		t, err := g.synthesizeProperties(mergedSchema)
 		if err != nil {
 			return err
 		}
@@ -320,7 +338,7 @@ func synthesizeComposite(key string, prop *spec.Schema, branches []spec.Schema, 
 		if len(branch.Enum) > 0 || branch.Type.Contains("string") ||
 			branch.Type.Contains("integer") || branch.Type.Contains("number") ||
 			branch.Type.Contains("boolean") {
-			return synthesizeProperty(key, &branch, result)
+			return g.synthesizeProperty(key, &branch, result)
 		}
 	}
 

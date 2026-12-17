@@ -17,17 +17,22 @@ limitations under the License.
 package values
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/deckhouse/dmt/internal/modules/render"
 )
 
 // dummyDigest is the placeholder image digest injected for every image so
 // helm_lib_module_image resolves to a stable, well-formed reference during
 // offline rendering. It is a syntactically valid sha256 digest.
-const dummyDigest = "sha256:d478cd82cb6a604e3a27383daf93637326d402570b2f3bec835d1f84c9ed0acc"
+const dummyDigest = render.OfflineDigest
 
 // imagesDirName is the module subdirectory holding one directory per image.
 const imagesDirName = "images"
@@ -93,4 +98,63 @@ func commonDigests() map[string]any {
 	}
 
 	return digests
+}
+
+// VersionedImages identifies the Deckhouse werf pattern that builds one image
+// per Kubernetes minor. These keys may be read directly with Helm's get.
+func VersionedImages(modulePath string) []string {
+	files, _ := filepath.Glob(filepath.Join(modulePath, "images", "*", "werf.inc.yaml"))
+
+	var names []string
+
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err == nil && bytes.Contains(data, []byte(".CandiVersionMap.k8s")) && bytes.Contains(data, []byte(`$.ImageName }}-{{ $version | replace "." "-"`)) {
+			names = append(names, ModuleCamelName(filepath.Base(filepath.Dir(file))))
+		}
+	}
+
+	return names
+}
+
+// IndexImages replaces only DMT's own placeholders for charts that bypass
+// the image helpers and reference global.modulesImages.digests directly.
+func IndexImages(vals map[string]any, module string, versioned []string) render.ImageIndex {
+	idx := render.ImageIndex{}
+	global, _ := vals["global"].(map[string]any)
+	images, _ := global["modulesImages"].(map[string]any)
+	digests, _ := images["digests"].(map[string]any)
+	key := ModuleCamelName(module)
+	config, _ := vals[key].(map[string]any)
+	internal, _ := config["internal"].(map[string]any)
+	version, _ := internal["effectiveKubernetesVersion"].(string)
+
+	own, _ := digests[key].(map[string]any)
+	if version != "" && own != nil {
+		for _, image := range versioned {
+			name := image + strings.ReplaceAll(version, ".", "")
+			if _, exists := own[name]; !exists {
+				own[name] = dummyDigest
+			}
+		}
+	}
+
+	for owner, raw := range digests {
+		if owner == ModuleCamelName(module) {
+			owner = module
+		}
+
+		table, _ := raw.(map[string]any)
+		for name, value := range table {
+			if value != dummyDigest {
+				continue
+			}
+
+			digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(owner+"/"+name)))
+			table[name] = digest
+			idx[digest] = render.Image{Module: owner, Name: name}
+		}
+	}
+
+	return idx
 }

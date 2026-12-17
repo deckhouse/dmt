@@ -18,6 +18,7 @@ package render
 
 import (
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -32,6 +33,29 @@ import (
 //go:embed image_stub.tpl
 var imageStubTemplate []byte
 
+//go:embed image_inventory.tpl
+var inventoryStub []byte
+
+const imageTraceFile = "!dmt-image-trace.yaml"
+
+type Image struct {
+	Module string `json:"module"`
+	Name   string `json:"name"`
+}
+
+type ImageIndex map[string]Image
+
+func (idx ImageIndex) readTrace(obj Object) error {
+	data, _ := obj.Object["data"].(map[string]any)
+
+	raw, _ := data["images"].(string)
+	if err := json.Unmarshal([]byte(raw), &idx); err != nil {
+		return errors.New("invalid image trace")
+	}
+
+	return nil
+}
+
 // imageStubFile is the injected override's name. The "_" prefix marks it a Helm
 // partial (defines only, never rendered as a manifest); the name is distinctive so
 // a leftover is unmistakable if a render is ever killed mid-flight.
@@ -44,7 +68,7 @@ const imageStubFile = "_dmt_image_stub.tpl"
 //
 // A module without a templates/ directory ships no chart manifests (hooks-only
 // modules) and so renders nothing that needs image resolution — injection is skipped.
-func injectImageStub(chartDir string) (func(), error) {
+func injectImageStub(chartDir string, trace bool) (func(), error) {
 	templatesDir := filepath.Join(chartDir, "templates")
 	if _, err := os.Stat(templatesDir); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -54,8 +78,20 @@ func injectImageStub(chartDir string) (func(), error) {
 		return nil, fmt.Errorf("stat templates dir: %w", err)
 	}
 
-	stubPath := filepath.Join(templatesDir, imageStubFile)
-	if err := os.WriteFile(stubPath, imageStubTemplate, 0o644); err != nil {
+	name, body := imageStubFile, imageStubTemplate
+	if trace {
+		name, body = imageTraceFile, inventoryStub
+	}
+
+	stubPath := filepath.Join(templatesDir, name)
+
+	f, err := os.OpenFile(stubPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("create image stub: %w", err)
+	}
+
+	_, writeErr := f.Write(body)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
 		// A partial write can leave the file behind; remove it so the module's
 		// source is left untouched.
 		_ = os.Remove(stubPath)

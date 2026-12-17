@@ -516,7 +516,7 @@ func Test_synthesizeProperties(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := synthesizeProperties(tt.schema)
+			got, err := Generate(tt.schema)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("synthesizeProperties() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -543,7 +543,7 @@ func Test_synthesizeComposite_ScalarOneOf(t *testing.T) {
 	}
 
 	result := map[string]any{}
-	require.NoError(t, synthesizeProperty("cpu", prop, result))
+	require.NoError(t, (&generator{}).synthesizeProperty("cpu", prop, result))
 
 	if _, isObject := result["cpu"].(map[string]any); isObject {
 		t.Fatalf("scalar oneOf generated an object, want a scalar: %v", result["cpu"])
@@ -581,5 +581,20 @@ func Test_pickExample(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.want, pickExample(tt.in))
 		})
+	}
+}
+
+func TestGenerateStable(t *testing.T) {
+	var schema spec.Schema
+
+	schema.Properties = map[string]spec.Schema{"host": *spec.StringProperty(), "node": *spec.StringProperty()}
+	first, err := GenerateStable(&schema)
+	require.NoError(t, err)
+	require.NotEqual(t, first["host"], first["node"])
+
+	for range 10 {
+		next, err := GenerateStable(&schema)
+		require.NoError(t, err)
+		require.Equal(t, first, next)
 	}
 }
