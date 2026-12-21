@@ -148,7 +148,7 @@ func readModuleMetadata(modulePath string) (moduleMetadata, error) {
 	return meta, nil
 }
 
-func (r *SyncRule) Check(_ context.Context) {
+func (r *SyncRule) Check(ctx context.Context) {
 	modulePath := r.module.GetPath()
 	declList := r.errorList.WithFilePath(rbacyaml.Filename)
 
@@ -159,7 +159,7 @@ func (r *SyncRule) Check(_ context.Context) {
 		// An overlay carries no declaration of its own: the one in the base directory describes
 		// the union of editions, so there is nothing to write here.
 		if overlay == "" {
-			r.bootstrap(declList)
+			r.bootstrap(ctx, declList)
 		}
 
 		return
@@ -188,7 +188,7 @@ func (r *SyncRule) Check(_ context.Context) {
 
 	// A CRD document that does not parse is reported by the openapi linter; the declaration is
 	// judged against the CRDs that do.
-	crds, _ := moduleCRDs(modulePath)
+	crds := sourceCRDs(ctx, modulePath)
 
 	// The subsystems of module.yaml decide the aggregation of every system capability, so nothing is
 	// compared or written until it parses; the module linter reports why it does not.
@@ -1497,7 +1497,7 @@ func isModuleCapabilityName(name, module string) bool {
 // the declaration a person would have transcribed from the templates, with a TODO wherever a
 // decision is still theirs (decided 2026-09-22; R22 said "contract only", the ADR said "coverage
 // creates the file"). From then on rbac.yaml is the source and the templates follow it.
-func (r *SyncRule) bootstrap(declList *errors.LintRuleErrorsList) {
+func (r *SyncRule) bootstrap(ctx context.Context, declList *errors.LintRuleErrorsList) {
 	modulePath := r.module.GetPath()
 	store := r.module.GetStorage()
 	path := rbacyaml.Path(modulePath)
@@ -1518,7 +1518,7 @@ func (r *SyncRule) bootstrap(declList *errors.LintRuleErrorsList) {
 		return
 	}
 
-	crds, _ := moduleCRDs(modulePath)
+	crds := sourceCRDs(ctx, modulePath)
 	in := bootstrap.Input{Module: r.module.GetName(), Namespace: r.module.GetNamespace(), Subsystems: knownSubsystems(r.module, meta.Subsystems), CRDs: crdScopes(crds),
 		PlacementAccepts: r.placementAccepts}
 

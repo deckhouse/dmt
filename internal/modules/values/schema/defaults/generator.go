@@ -120,6 +120,8 @@ func (g *generator) synthesizeProperty(key string, prop *spec.Schema, result map
 		result[key] = 123
 	case prop.Type.Contains("boolean"):
 		result[key] = true
+	case g.stable && prop.Type.Contains("string") && prop.Format == "cidr" && prop.Pattern == "":
+		result[key] = "192.0.2.0/24"
 	case prop.Type.Contains("string"):
 		return g.synthesizeString(key, prop.Pattern, result)
 	case len(prop.AllOf) > 0:

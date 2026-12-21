@@ -24,9 +24,7 @@
 # Optional:
 #   DMT_BIN          - dmt binary to use (default: "dmt" from PATH)
 #   WORK_DIR         - directory for the prepared structure (default: /deckhouse)
-#   DMT_MATRIX       - when "true", run `dmt lint --matrix` so every template
-#                      variant (all openapi value combinations) is rendered and
-#                      linted, reaching conditionally-rendered resources.
+#   DMT_MATRIX       - set to "true" to enable matrix linting (default: false).
 #   DMT_MATRIX_LIMIT - max combinations per module in matrix mode (passed to
 #                      --matrix-limit; only used when DMT_MATRIX=true).
 #
@@ -111,7 +109,7 @@ structure_prepare
 echo "Linting with: ${DMT_BIN}"
 "${DMT_BIN}" --version || true
 
-# Optionally enable matrix mode: render and lint every value combination so
+# Optionally enable matrix mode: render and lint multiple value combinations so
 # resources gated behind feature flags / modes are reached too.
 lint_flags=(-l INFO)
 if [[ "${DMT_MATRIX:-}" == "true" ]]; then

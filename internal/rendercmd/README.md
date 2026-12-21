@@ -139,9 +139,14 @@ variant and sets a nonzero exit status after processing the other variants.
 dmt render ./modules/021-cni-cilium --matrix --inventory --matrix-limit 100000 -o ./build
 ```
 
-`--inventory` requires `--matrix`. It also writes every section of
-[`dmt inventory`](../inventory/README.md) under `inventory/`. Each output
-keeps its own variant IDs, aliases and `coverage.json`. Inventory may need
+`--inventory` requires `--matrix`. It collects all sections of
+[`dmt inventory`](../inventory/README.md) under `inventory/`, omitting empty sections.
+The render matrix writes `coverage.json` under `rendered/`. Each `inventory.json`
+includes its own `coverage` report, alert documentation and access summary.
+Unless you set `--matrix-limit`, inventory can try up to 100 extra inputs per
+edition. Only inputs that increase coverage appear as `target-adaptive-*` in
+the inventory. The YAML matrix keeps its regular budget.
+Inventory may need
 additional inputs that have no separate YAML directory. The limit applies
 to each plan and does not force a Cartesian sweep.
 

@@ -51,7 +51,7 @@ var (
 	MatrixLimit       int
 )
 
-const defaultMatrixLimit = 100
+const DefaultMatrixLimit = 100
 
 var (
 	BootstrapRepositoryType string
@@ -81,11 +81,8 @@ func InitLintFlagSet() *pflag.FlagSet {
 	// automatically fix findings that support autofix
 	lint.BoolVarP(&Fix, "fix", "", false, "automatically fix findings that support autofix")
 
-	// render every combination of template variants (across openapi examples,
-	// enums and booleans) and lint them all, to reach conditionally-rendered
-	// resources a single default render never produces.
-	lint.BoolVarP(&Matrix, "matrix", "", false, "render and lint all template variants (all openapi value combinations)")
-	lint.IntVarP(&MatrixLimit, "matrix-limit", "", defaultMatrixLimit, "maximum number of value combinations to render per module in --matrix mode")
+	lint.BoolVarP(&Matrix, "matrix", "", false, "lint the local module matrix and report missing branch outcomes")
+	lint.IntVarP(&MatrixLimit, "matrix-limit", "", DefaultMatrixLimit, "limit matrix inputs per module (an explicit limit disables additional coverage inputs)")
 
 	// hide warnings in output
 	lint.BoolVarP(&HideWarnings, "hide-warnings", "", false, "hide warnings")

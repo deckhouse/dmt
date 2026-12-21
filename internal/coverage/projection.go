@@ -137,7 +137,7 @@ func (t *Tracker) remainingInputs() *probeProjection {
 
 	for i := len(t.conditions) - 1; i >= 0; i-- {
 		b := t.branches[i]
-		if b.Then && b.Else && !needed[i] {
+		if !b.Needs(true) && !b.Needs(false) && !needed[i] {
 			continue
 		}
 

@@ -58,17 +58,54 @@ func TestDeckhouseAlerts(t *testing.T) {
 	require.NotEmpty(t, fromModules)
 	out := t.TempDir()
 	require.NoError(t, Run(t.Context(), filepath.Join(root, "modules"), out, renderpipeline.Options{Limit: 1}, []string{"alerts"}))
-	report, err := os.ReadFile(filepath.Join(out, "inventory/deckhouse-alerts.json"))
+	files, err := filepath.Glob(filepath.Join(out, "inventory", "*", "default", "inventory.json"))
 	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(report, &actual))
-	require.Len(t, actual.Alerts, len(fromModules))
 
-	for i, expectedAlert := range fromModules {
-		require.Equal(t, expectedAlert, actual.Alerts[i], "alert %d", i)
+	seen := map[inventory.AlertDoc]bool{}
+
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		require.NoError(t, err)
+
+		var report struct {
+			Module string `json:"module"`
+			Alerts []struct {
+				inventory.AlertDoc
+				Alert                 string `json:"alert"`
+				Documented            bool   `json:"documented"`
+				DocumentationSummary  string `json:"documentationSummary"`
+				DocumentationSeverity string `json:"documentationSeverity"`
+			} `json:"alerts"`
+		}
+		require.NoError(t, json.Unmarshal(data, &report))
+
+		for _, row := range report.Alerts {
+			if !row.Documented {
+				continue
+			}
+
+			doc := row.AlertDoc
+
+			doc.Name, doc.Module = row.Alert, report.Module
+			if row.DocumentationSummary != "" {
+				doc.Summary = row.DocumentationSummary
+			}
+
+			if row.DocumentationSeverity != "" {
+				doc.Severity = row.DocumentationSeverity
+			}
+
+			if !seen[doc] {
+				actual.Alerts = append(actual.Alerts, doc)
+				seen[doc] = true
+			}
+		}
 	}
+
+	require.ElementsMatch(t, fromModules, actual.Alerts)
 }
 
-// Compare section data and source filenames independently of witness IDs.
+// Compare section data independently of witness IDs.
 // The reference is the ordinary matrix of the same reviewed checkout.
 func TestCiliumProjectedInventory(t *testing.T) {
 	root := os.Getenv("DMT_DECKHOUSE_ROOT")
@@ -78,6 +115,7 @@ func TestCiliumProjectedInventory(t *testing.T) {
 
 	module := filepath.Join(root, "modules/021-cni-cilium")
 	out := t.TempDir()
+
 	opts := renderpipeline.Options{Limit: 100}
 	require.NoError(t, Run(t.Context(), module, out, opts, nil))
 
@@ -90,8 +128,11 @@ func TestCiliumProjectedInventory(t *testing.T) {
 
 	const prefix = "cni-cilium/default/"
 
-	var projected renderpipeline.Report
-	require.NoError(t, json.Unmarshal(read(prefix+"coverage.json"), &projected))
+	var doc struct {
+		Coverage renderpipeline.Report `json:"coverage"`
+	}
+	require.NoError(t, json.Unmarshal(read(prefix+"inventory.json"), &doc))
+	projected := doc.Coverage
 	require.NotNil(t, projected.Projection)
 	require.Len(t, projected.Projection.Inputs, 36)
 	require.Equal(t, "20384317440", projected.Projection.Full)
@@ -102,24 +143,24 @@ func TestCiliumProjectedInventory(t *testing.T) {
 		var doc map[string]any
 		require.NoError(t, json.Unmarshal(read(name), &doc))
 
+		delete(doc, "coverage")
+
 		for _, section := range doc {
 			rows, _ := section.([]any)
 			for _, raw := range rows {
-				row := raw.(map[string]any)
-				delete(row, "variants")
-
-				sources, _ := row["sources"].([]any)
-				for _, src := range sources {
-					delete(src.(map[string]any), "variants")
+				row, _ := raw.(map[string]any)
+				if row == nil {
+					continue
 				}
+
+				delete(row, "variants")
+				require.NotContains(t, row, "sources")
 			}
 		}
 
 		return doc
 	}
 	data := normalized(prefix + "inventory.json")
-	roles := normalized("user-authz.json")
-	alerts := read("deckhouse-alerts.json")
 	index := read("index.json")
 	opts.ProjectInventory = true
 	opts.Limit = 37
@@ -131,14 +172,11 @@ func TestCiliumProjectedInventory(t *testing.T) {
 	// budget. The fresh ordinary collector must have no projected IDs.
 	opts.ProjectInventory = false
 	require.NoError(t, Run(t.Context(), module, out, opts, nil))
-	require.NotContains(t, string(read(prefix+"coverage.json")), "projected-")
 	require.NotContains(t, string(read(prefix+"inventory.json")), "projected-")
 
 	// Use the ordinary planner as an independent reference.
 	opts = renderpipeline.Options{Limit: 100000}
 	require.NoError(t, run(t.Context(), module, out, opts, nil, false))
 	require.Equal(t, index, read("index.json"))
-	require.Equal(t, alerts, read("deckhouse-alerts.json"))
 	require.Equal(t, data, normalized(prefix+"inventory.json"))
-	require.Equal(t, roles, normalized("user-authz.json"))
 }

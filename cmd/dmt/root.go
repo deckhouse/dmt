@@ -71,7 +71,14 @@ func execute() {
 		Use:   "lint",
 		Short: "linter for Deckhouse modules",
 		Long:  `A lot of useful linters to check your modules`,
-		Run:   lintCmdFunc,
+		PreRunE: func(_ *cobra.Command, _ []string) error {
+			if flags.MatrixLimit <= 0 {
+				return errors.New("--matrix-limit must be positive")
+			}
+
+			return nil
+		},
+		Run: lintCmdFunc,
 	}
 
 	bootstrapCmd := &cobra.Command{
@@ -280,13 +287,18 @@ func lintCmdFunc(cmd *cobra.Command, args []string) {
 		dirs = []string{"."}
 	}
 
-	// Process all directories and combine results
-	if err := runLintMultiple(cmd.Context(), dirs); err != nil {
+	// An explicit limit disables adaptive inputs.
+	var limit int
+	if cmd.Flags().Changed("matrix-limit") {
+		limit = flags.MatrixLimit
+	}
+
+	if err := runLintMultiple(cmd.Context(), dirs, static.WithMatrix(flags.Matrix, limit)); err != nil {
 		os.Exit(1)
 	}
 }
 
-func runLintMultiple(ctx context.Context, dirs []string) error {
+func runLintMultiple(ctx context.Context, dirs []string, opts ...static.Option) error {
 	var hasErrors bool
 
 	// Process each directory separately
@@ -300,7 +312,7 @@ func runLintMultiple(ctx context.Context, dirs []string) error {
 		log.Info("Processing directory", slog.String("directory", expandedDir))
 
 		// Run lint for this directory as a separate execution
-		if err := runLint(ctx, static.NewSource(expandedDir)); err != nil {
+		if err := runLint(ctx, static.NewSource(expandedDir, opts...)); err != nil {
 			log.Error("Error processing directory", slog.String("directory", expandedDir), log.Err(err))
 
 			hasErrors = true

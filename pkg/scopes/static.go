@@ -17,6 +17,9 @@ limitations under the License.
 package scopes
 
 import (
+	"context"
+	"maps"
+
 	"github.com/deckhouse/dmt/internal/modules"
 	"github.com/deckhouse/dmt/internal/set"
 	"github.com/deckhouse/dmt/pkg"
@@ -194,4 +197,38 @@ func staticLinters(m *modules.Module, errList *errors.LintRuleErrorsList) []Lint
 		moduleLinter.New(&cfg.Module, staticRules[moduleLinter.ID], m, errList),
 		docs.New(&cfg.Documentation, staticRules[docs.ID], m, errList),
 	}
+}
+
+// StrictVariantLinters runs only checks whose inputs can change between
+// successful strict renders of the same source. Keep new template rules by
+// default. The matrix renderer already performed the Helm render check.
+func StrictVariantLinters(m *modules.Module, list *errors.LintRuleErrorsList) []Linter {
+	cfg := m.GetModuleConfig()
+
+	return []Linter{
+		container.New(&cfg.Container, staticRules[container.ID], m, list),
+		templates.New(&cfg.Templates, variantTemplates, m, list),
+		rbac.New(&cfg.RBAC, staticRules[rbac.ID], m, list),
+		hooks.New(&cfg.Hooks, staticRules[hooks.ID], m, list),
+	}
+}
+
+var variantTemplates = func() set.Set {
+	rules := maps.Clone(staticRules[templates.ID])
+	for _, id := range []string{
+		templatesrules.HelmRenderRuleName, templatesrules.WerfRuleName,
+		templatesrules.ClusterDomainRuleName, templatesrules.RegistryRuleName,
+		templatesrules.OpenAPIValuesQuoteRuleName, templatesrules.GrafanaRuleName,
+		templatesrules.VPAResourcesConditionRuleName, templatesrules.DocumentationLinksRuleName,
+		templatesrules.EnabledModulesRuleName, templatesrules.CRDEnabledModulesRuleName,
+	} {
+		rules.Delete(id)
+	}
+
+	return rules
+}()
+
+// MatrixContext scopes reusable checks to one module and one lint invocation.
+func MatrixContext(ctx context.Context, path string) context.Context {
+	return containerrules.WithPodCache(rbacrules.WithModuleCRDs(ctx, path))
 }

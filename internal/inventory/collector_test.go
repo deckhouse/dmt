@@ -128,7 +128,7 @@ spec:
 		fixture(t, `apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata: {name: route}
-spec: {hostnames: [example.org], rules: [{backendRefs: [{name: backend}]}]}`),
+spec: {hostnames: [example.org], rules: [{backendRefs: [{name: backend}]}, {backendRefs: [{name: other}]}]}`),
 		fixture(t, `apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: {name: readers}
@@ -139,11 +139,14 @@ metadata: {name: "user-authz:admin"}
 rules: [{resources: [pods], verbs: [list]}]`),
 	}))
 	require.Len(t, c.rows("alerts"), 2)
-	views := c.rows("webInterfaces")
+	views := c.Report().(fields)["webInterfaces"].([]fields)
 	require.Len(t, views, 2)
 
 	byHost := map[any]fields{}
+
 	for _, v := range views {
+		require.NotContains(t, v, "sources")
+		require.NotContains(t, v, "backendRefs")
 		byHost[v["host"]] = v
 	}
 
@@ -198,19 +201,18 @@ spec:
 	report := c.Report().(fields)
 	require.NotContains(t, report, "resources")
 
-	expected := func(obj render.Object, variants ...string) fields {
+	expected := func(obj render.Object) fields {
 		return fields{
 			"apiVersion": "deckhouse.io/v1alpha1",
 			"kind":       "SecurityPolicyException",
 			"name":       "demo",
 			"namespace":  "d8-demo",
 			"spec":       obj.Object["spec"],
-			"sources":    []fields{{"file": obj.FilePath, "variants": variants}},
 		}
 	}
 	require.ElementsMatch(t, []fields{
-		expected(spe, "base", "default"),
-		expected(localized, "localized"),
+		expected(spe),
+		expected(localized),
 	}, report["securityPolicyExceptions"])
 }
 
@@ -316,7 +318,7 @@ spec:
 	byVolume := map[string]fields{}
 
 	for _, row := range rows {
-		require.Equal(t, []string{"base", "default"}, row["sources"].([]fields)[0]["variants"])
+		require.NotContains(t, row, "sources")
 		byVolume[row["volumeName"].(string)] = row
 	}
 
@@ -460,10 +462,49 @@ func TestDeckhouseAlertDocumentation(t *testing.T) {
     labels: {severity_level: "{{ $value }}"}
 `))
 
-	var docs AlertDocs
-	docs.Add(c, "modules/002-deckhouse")
-	rows := docs.Report()["alerts"].(AlertDocs)
+	rows := c.ReportForModule("modules/002-deckhouse")["alerts"].([]fields)
 	require.Len(t, rows, 2)
-	require.Equal(t, "undefined", rows[0].Severity)
-	require.Equal(t, AlertDoc{Name: "LicenseMissing", Module: "deckhouse", ModuleURL: "002-deckhouse", Edition: "be", Source: "modules/002-deckhouse/monitoring/prometheus-rules/licensing.yaml", Format: "markdown", Severity: "5", Summary: "License missing\n", Description: "static"}, rows[1])
+
+	byName := map[any]fields{}
+	for _, row := range rows {
+		byName[row["alert"]] = row
+	}
+
+	require.Equal(t, "undefined", byName["LicenseDynamic"]["severity"])
+	row := byName["LicenseMissing"]
+	require.Equal(t, true, row["documented"])
+	require.Equal(t, "002-deckhouse", row["moduleUrl"])
+	require.Equal(t, "be", row["edition"])
+	require.Equal(t, "modules/002-deckhouse/monitoring/prometheus-rules/licensing.yaml", row["sourceFile"])
+	require.Equal(t, "markdown", row["markupFormat"])
+	require.Equal(t, "5", row["severity"])
+	require.Equal(t, "**License** missing", row["summary"])
+	require.Equal(t, "License missing\n", row["documentationSummary"])
+	require.Equal(t, "static", row["description"])
+}
+
+func TestAlertDocumentationLinks(t *testing.T) {
+	c := newCollector(t, "alerts")
+
+	for _, host := range []string{"https://documentation.dmt.invalid", "https://documentation.kube.company.my", "http://documentation.kube.company.my", "https://deckhouse.io", "https://docs.example.org"} {
+		row := fields{"alert": "Down", "expr": "up == 0", "description": "See " + host + "/modules/demo/"}
+		if host == "https://deckhouse.io" {
+			row["referenceOnly"] = true
+		}
+
+		record(c.entries["alerts"], "rules.yaml", host, row)
+	}
+
+	report := c.Report().(fields)
+	rows := report["alerts"].([]fields)
+
+	descriptions := make([]string, 0, len(rows))
+
+	for _, row := range rows {
+		require.NotContains(t, row, "referenceOnly")
+		descriptions = append(descriptions, row["description"].(string))
+	}
+
+	require.ElementsMatch(t, []string{"See https://deckhouse.io/modules/demo/", "See https://docs.example.org/modules/demo/"}, descriptions)
+	require.Equal(t, report, c.Report())
 }

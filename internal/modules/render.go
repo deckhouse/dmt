@@ -58,6 +58,25 @@ func RunRender(m *Module, vals chartutil.Values, objectStore *storage.Unstructur
 		return fmt.Errorf("helm chart render: %w", err)
 	}
 
+	return storeRendered(m, objects, objectStore, errorList)
+}
+
+// RenderedVariant shares immutable metadata with the original module. Each
+// strict render gets a separate pooled store, released by the lint manager.
+func (m *Module) RenderedVariant(vals map[string]any, objects []render.Object, list *dmtErrors.LintRuleErrorsList) (*Module, error) {
+	v := *m
+	v.values = vals
+
+	v.objectStore = objectStorePool.Get().(*storage.UnstructuredObjectStore)
+	if err := storeRendered(&v, objects, v.objectStore, list); err != nil {
+		v.Release()
+		return nil, err
+	}
+
+	return &v, nil
+}
+
+func storeRendered(m *Module, objects []render.Object, objectStore *storage.UnstructuredObjectStore, errorList *dmtErrors.LintRuleErrorsList) error {
 	var resultErr error
 
 	for _, obj := range objects {

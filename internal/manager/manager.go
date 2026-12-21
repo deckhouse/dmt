@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -82,6 +83,8 @@ type Target struct {
 	// a finding that does not depend on the value combination being rendered is
 	// produced once per combination, and only one of those is worth printing.
 	Variant bool
+	// StrictVariant follows the full source check and already has a strict render.
+	StrictVariant bool
 }
 
 // Source supplies the modules a run lints. It is the only thing that differs between
@@ -168,7 +171,12 @@ func (m *Manager) Run(ctx context.Context) error {
 
 	var prog progress
 
-	lint := func(target Target) {
+	var (
+		matrixCtx  context.Context
+		matrixPath string
+	)
+
+	lint := func(ctx context.Context, target Target) {
 		defer func() {
 			// Hand the rendered objects back to the pool as soon as this target is
 			// linted, then free the slot: the source is waiting on it to render the
@@ -178,7 +186,11 @@ func (m *Manager) Run(ctx context.Context) error {
 			wg.Done()
 		}()
 
-		lintModule(ctx, target.Scope, target.Module, m.errorsFor(target))
+		if target.StrictVariant {
+			runLinters(ctx, target.Module, scopes.StrictVariantLinters(target.Module, m.errorsFor(target)))
+		} else {
+			lintModule(ctx, target.Scope, target.Module, m.errorsFor(target))
+		}
 	}
 
 	sourceErr := m.source.Targets(ctx, m.cfg, m.errors.WithLinterID("manager"), func(target Target) bool {
@@ -191,23 +203,25 @@ func (m *Manager) Run(ctx context.Context) error {
 
 		wg.Add(1)
 
-		// A variant target shares a directory with the renders still to come, and
-		// rendering writes into it: a helper template is placed in the module's
-		// templates/ for the duration of each render and taken out again. A linter
-		// walking that directory while the next variant renders would see a file
-		// appear and vanish under it — findings against a path that no longer
-		// exists, or a walk that fails outright. So a variant is linted to
-		// completion before the source is let go to render another one.
-		//
-		// Only --matrix produces variant targets. An ordinary run renders each
-		// module once and never waits here, so its linters stay fully parallel.
+		// The first render can install temporary helpers in the source tree.
+		// Wait for that pass. Strict variants use an isolated snapshot, so
+		// their read-only checks can share the normal worker pool.
 		if target.Variant {
-			lint(target)
+			if matrixCtx == nil || matrixPath != target.ModuleID {
+				matrixPath = target.ModuleID
+				matrixCtx = scopes.MatrixContext(ctx, matrixPath)
+			}
+
+			if target.StrictVariant && !flags.Fix {
+				go lint(matrixCtx, target)
+			} else {
+				lint(matrixCtx, target)
+			}
 
 			return true
 		}
 
-		go lint(target)
+		go lint(ctx, target)
 
 		return true
 	})
@@ -319,7 +333,11 @@ func (m *Manager) MetricsSections() []*global.Linters {
 
 // lintModule runs the scope's linters over one module.
 func lintModule(ctx context.Context, sc scopes.Scope, m *modules.Module, errorList *errors.LintRuleErrorsList) {
-	for _, linter := range sc.Linters(m, errorList) {
+	runLinters(ctx, m, sc.Linters(m, errorList))
+}
+
+func runLinters(ctx context.Context, m *modules.Module, linters []scopes.Linter) {
+	for _, linter := range linters {
 		if flags.LinterName != "" && linter.GetName() != flags.LinterName {
 			continue
 		}
@@ -337,6 +355,16 @@ func (m *Manager) PrintResult() {
 	printResult(m.GetErrors())
 }
 
+const MatrixWarningRule = "matrix-coverage"
+
+func matrixOrder(e pkg.LinterError) int {
+	if e.RuleID == MatrixWarningRule {
+		return 1
+	}
+
+	return 0
+}
+
 // printResult renders a finished set of findings.
 func printResult(errs []pkg.LinterError) {
 	if len(errs) == 0 {
@@ -345,6 +373,7 @@ func printResult(errs []pkg.LinterError) {
 
 	slices.SortFunc(errs, func(a, b pkg.LinterError) int {
 		return cmp.Or(
+			cmp.Compare(matrixOrder(a), matrixOrder(b)),
 			cmp.Compare(a.Level, b.Level),
 			cmp.Compare(a.ModuleID, b.ModuleID),
 			cmp.Compare(a.LinterID, b.LinterID),
@@ -487,7 +516,7 @@ func dedupeErrors(errs []pkg.LinterError) []pkg.LinterError {
 		e := errs[i]
 		key := strings.Join([]string{
 			e.LinterID, e.RuleID, e.ModuleID, e.ObjectID,
-			e.Level.String(), e.FilePath, e.Text,
+			e.Level.String(), e.FilePath, strconv.Itoa(e.LineNumber), e.Text,
 		}, "\x00")
 
 		if _, dup := seen[key]; dup {

@@ -91,7 +91,7 @@ func collectWeb(o render.Object, emit func(string, fields), mappings map[string]
 		for _, host := range hosts {
 			for _, r := range list(spec["rules"]) {
 				rule := object(r)
-				row := pick(rule, "backendRefs")
+				row := fields{}
 
 				var paths []any
 
@@ -142,7 +142,7 @@ func collectWeb(o render.Object, emit func(string, fields), mappings map[string]
 }
 
 // Merge the default DMT domain stub only when the web profile corroborates
-// the same resource, path and backend. Keep simultaneous hosts distinct.
+// the same resource, path and (for Ingress) backend. Keep simultaneous hosts distinct.
 func mergeWebPlaceholders(rows []fields) []fields {
 	paired := map[string]fields{}
 

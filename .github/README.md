@@ -345,8 +345,30 @@ linters-settings:
 dmt lint [directories...] [flags]
 ```
 
+Local lint checks one configuration by default. With `--matrix`, DMT runs source checks once,
+renders up to 100 schema inputs (Cartesian when the product fits, otherwise
+a bounded pairwise sample), and tries built-in profiles and targeted inputs
+for missing template outcomes. It checks each distinct rendered object set,
+including changes in values that follow identical template branches.
+
+For remaining gaps, DMT tries up to 100 negative inputs, including unknown
+string enum values, empty values and missing required keys. Each input can
+cover only its target outcome. DMT verifies a direct Helm `fail` by replaying
+the input against an instrumented chart. Resource linters receive only
+the regular renders.
+
+The coverage total excludes structurally impossible outcomes, such as an
+empty `range` inside an `if` that requires the same collection to be nonempty.
+A final `matrix-coverage` warning groups unreachable outcomes, failed attempts
+and remaining gaps by module, file and reason. Even with complete coverage,
+DMT reports unreachable outcomes with a suggested action. `Not reached` describes this run only.
+These warnings do not fail lint. Findings from the rendered resources still
+use their configured severity.
+
 **Flags:**
-- `--values-file, -v`: Specify custom values file
+- `--matrix` enables the local lint matrix.
+- `--matrix-limit N` with `--matrix` sets an explicit input budget and disables additional profiles, targeted inputs and negative checks.
+- `--values-file, -f` supplies value overrides.
 - `--linter`: Run specific linter only
 - `--hide-warnings`: Hide warning-level issues
 - `--abs-path`: Show absolute paths in output
@@ -355,6 +377,12 @@ dmt lint [directories...] [flags]
 
 **Examples:**
 ```bash
+# Enable matrix linting with adaptive coverage checks
+dmt lint ./modules --matrix
+
+# Check up to 20 configurations per module
+dmt lint ./modules --matrix --matrix-limit 20
+
 # Run only container linter
 dmt lint ./my-module --linter container
 
@@ -441,7 +469,7 @@ The following flags require `--matrix`.
 
 - `--matrix-limit` sets the automatic variant budget per edition (default 100, including the default render). Built-in profiles and named scenarios run separately.
 - `--scenarios` loads named overrides from a YAML file.
-- `--require-coverage` fails if any template branch outcome remains unconfirmed.
+- `--require-coverage` fails on unknown coverage or any unconfirmed reachable branch outcome.
 - `--inventory` also collects all inventory sections.
 
 Check `strategy` in `coverage.json` to see whether DMT used Cartesian enumeration or pairwise sampling. A `-limited` suffix means the budget may truncate the sweep across profiles.
@@ -467,13 +495,18 @@ dmt render ./modules --matrix --inventory -o ./build
 #### Inventory Command
 
 Collect resources, alerts, RBAC, web endpoints, network policies and container images across
-variants. For standalone inventory, DMT can reduce the matrix to the inputs
+variants. Each `inventory.json` includes render coverage, alert documentation
+when collecting alerts, and computed access levels when collecting RBAC.
+By default, inventory tries up to 100 extra inputs to cover missing branches.
+Setting `--matrix-limit` explicitly disables this extra pass.
+See `incomplete.json` next to `index.json` for the locations and reasons of missing branch outcomes.
+For standalone inventory, DMT can reduce the matrix to the inputs
 that affect the collected data. See [the inventory reference](/internal/inventory/README.md)
 for eligibility, output fields, scenario files and coverage limitations.
 
 ```bash
 dmt inventory ./modules -o ./build
-dmt inventory ./modules --only alerts,rbac --format json -o ./build
+dmt inventory ./modules --only alerts,rbac -o ./build
 ```
 
 #### Test Command

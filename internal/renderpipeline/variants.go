@@ -130,6 +130,10 @@ func Plan(modulePath, moduleName, edition, valuesFile string, base chartutil.Val
 // An ordinary inventory sweep keeps the original schema. The separate
 // projected inventory planner publishes its own witness IDs.
 type planHooks struct {
+	lint         bool
+	targets      targetTrace
+	adaptive     *adaptivePlan
+	samples      map[string]any
 	strict       bool
 	projection   *ProjectionReport
 	source       *render.Snapshot
@@ -170,6 +174,66 @@ func plan(modulePath, moduleName, edition, valuesFile string, base chartutil.Val
 	}
 
 	key := values.ModuleCamelName(moduleName)
+
+	hooks.samples = hookSamples(modulePath, schema)
+	if hooks.adaptive != nil {
+		hooks.adaptive.schema = schema
+		hooks.adaptive.samples = hooks.samples
+	}
+
+	if hooks.lint {
+		if tracker != nil {
+			tracker.PrepareLint(key, schema)
+		}
+
+		seq, _, strategy := matrix.FromSchema(schema, key, limit)
+
+		return func(yield func(Variant) bool) {
+			i := 0
+
+			for input := range seq {
+				id := "default"
+				if i > 0 {
+					id = fmt.Sprintf("matrix-%04d", i)
+				}
+
+				i++
+
+				if !yield(Scenario{}.apply(base, input.Overrides, id)) {
+					return
+				}
+			}
+
+			if hooks.adaptive == nil || tracker == nil {
+				return
+			}
+
+			hooks.flush()
+
+			for _, profile := range profiles[1:] {
+				if tracker.Complete() || !yield(profile.apply(base, nil, profile.Name)) {
+					return
+				}
+			}
+
+			hooks.flush()
+
+			extra := 0
+
+			for candidate := range targetedVariants(tracker, schema, key, base, hooks) {
+				if !yield(candidate) {
+					return
+				}
+
+				hooks.flush()
+
+				extra++
+				if extra >= 100 {
+					return
+				}
+			}
+		}, strategy, nil
+	}
 
 	if hooks.projection != nil {
 		seq, strategy, err := hooks.projectedPlan(schema, key, base, profiles, limit, tracker)
@@ -259,7 +323,7 @@ func plan(modulePath, moduleName, edition, valuesFile string, base chartutil.Val
 					hooks.startProfile(key, nil)
 				}
 
-				for candidate := range targetedVariants(tracker, schema, key, base) {
+				for candidate := range targetedVariants(tracker, schema, key, base, hooks) {
 					if index(candidate).remember(key, candidate, reused) {
 						continue
 					}

@@ -35,14 +35,14 @@ import (
 
 // targetedVariants rechecks coverage between yields. Predicates only suggest
 // candidate inputs. The instrumented chart decides which outcomes were hit.
-func targetedVariants(t *coverage.Tracker, schema *spec.Schema, key string, base chartutil.Values) iter.Seq[Variant] {
+func targetedVariants(t *coverage.Tracker, schema *spec.Schema, key string, base chartutil.Values, hooks planHooks) iter.Seq[Variant] {
 	return func(yield func(Variant) bool) {
 		conditions := t.Conditions()
 		for i, c := range conditions {
 			emitted := false
 
 			for _, then := range []bool{true, false} {
-				if t.HitAt(i, then) {
+				if !t.Needs(i, then) {
 					continue
 				}
 
@@ -52,19 +52,29 @@ func targetedVariants(t *coverage.Tracker, schema *spec.Schema, key string, base
 				}
 
 				variant := Scenario{}.apply(base, nil, id)
-				p := predicateInput{variant.Values, key, schema, &variant}
+				p := predicateInput{variant.Values, key, schema, &variant, hooks.samples, false}
 				// Reach nested branches by also satisfying their lexical guards.
 				for parent := c; parent.Parent >= 0; parent = conditions[parent.Parent] {
 					p.apply(conditions[parent.Parent].Pipe, parent.ParentThen)
 				}
 
-				if !p.apply(c.Pipe, then) || (reflect.DeepEqual(base, variant.Values) && len(variant.ExtraAPIVersions) == 0 && !variant.OmitDefaultAPIs) {
+				target := targetKey{i, then}
+				if !p.apply(c.Pipe, then) {
+					hooks.targets.record(target, targetDecision{reason: "The planner could not construct an input for this condition."})
+					continue
+				}
+
+				if reflect.DeepEqual(base, variant.Values) && len(variant.ExtraAPIVersions) == 0 && !variant.OmitDefaultAPIs {
+					hooks.targets.record(target, targetDecision{reason: "The targeted input was identical to the default input."})
 					continue
 				}
 
 				if !reflect.DeepEqual(base[key], variant.Values[key]) && validate.AgainstSchema(schema, values.SchemaInput(schema, variant.Values[key]), strfmt.Default) != nil {
+					hooks.targets.record(target, targetDecision{reason: "The module schema rejected the targeted input."})
 					continue
 				}
+
+				hooks.targets.record(target, targetDecision{id: id})
 
 				if !yield(variant) {
 					return
@@ -77,10 +87,12 @@ func targetedVariants(t *coverage.Tracker, schema *spec.Schema, key string, base
 }
 
 type predicateInput struct {
-	values  chartutil.Values
-	key     string
-	schema  *spec.Schema
-	variant *Variant
+	values   chartutil.Values
+	key      string
+	schema   *spec.Schema
+	variant  *Variant
+	samples  map[string]any
+	adaptive bool
 }
 
 // Recognize .Values and $.Values only. A local variable may name any object.
@@ -88,6 +100,22 @@ func valuePath(node parse.Node) []string {
 	var path []string
 
 	switch n := node.(type) {
+	case *parse.PipeNode:
+		if len(n.Cmds) == 1 {
+			args := n.Cmds[0].Args
+			if len(args) == 1 {
+				return valuePath(args[0])
+			}
+
+			if len(args) > 1 {
+				return lookupPath(args[0].String(), args[1:])
+			}
+		}
+	case *parse.ChainNode:
+		if base := valuePath(n.Node); len(base) > 0 {
+			return append(slices.Clone(base), n.Field...)
+		}
+
 	case *parse.FieldNode:
 		path = n.Ident
 	case *parse.VariableNode:
@@ -146,6 +174,25 @@ func (p predicateInput) apply(node parse.Node, want bool) bool {
 	op, ok := args[0].(*parse.IdentifierNode)
 	if !ok {
 		return false
+	}
+
+	if p.adaptive {
+		switch op.Ident {
+		case "has":
+			if len(args) == 3 && p.enumMembership(args[1], args[2], want) {
+				return true
+			}
+		case "empty":
+			return len(args) == 2 && p.apply(args[1], !want)
+		case "get", "index", "dig":
+			return p.set(lookupPath(op.Ident, args[1:]), want, nil, false)
+		case "default":
+			return len(args) == 3 && p.apply(args[2], want)
+		case "lt", "le", "gt", "ge", "eq", "ne":
+			if len(args) == 3 && p.threshold(op.Ident, args[1:], want) {
+				return true
+			}
+		}
 	}
 
 	switch op.Ident {
@@ -282,9 +329,14 @@ func (p predicateInput) parent(path []string) (map[string]any, spec.Schema) {
 	prop := *p.schema
 
 	node, _ := p.values[p.key].(map[string]any)
+
 	for _, part := range path[1 : len(path)-1] {
-		node, _ = node[part].(map[string]any)
 		prop = prop.Properties[part]
+		if p.adaptive && node != nil && node[part] == nil && prop.Type.Contains("object") {
+			node[part] = map[string]any{}
+		}
+
+		node, _ = node[part].(map[string]any)
 	}
 
 	return node, prop
@@ -307,7 +359,19 @@ func (p predicateInput) set(path []string, want bool, literal any, presence bool
 		return true
 	}
 
-	prop, ok := prop.Properties[leaf]
+	field, ok := prop.Properties[leaf]
+	if !ok && p.adaptive && path[1] == "internal" && prop.AdditionalProperties != nil && prop.AdditionalProperties.Allows {
+		// Hooks expose dynamic flags through dictionaries. Only toggle
+		// existing booleans or keys in a declared boolean map.
+		_, flag := node[leaf].(bool)
+		if flag || (prop.AdditionalProperties.Schema != nil && prop.AdditionalProperties.Schema.Type.Contains("boolean")) {
+			node[leaf] = want
+			return true
+		}
+	}
+
+	prop = field
+
 	if !ok {
 		return false
 	}
@@ -333,6 +397,12 @@ func (p predicateInput) set(path []string, want bool, literal any, presence bool
 		node[leaf] = literal
 	case prop.Type.Contains("boolean"):
 		node[leaf] = want
+	case p.adaptive && prop.Type.Contains("object"):
+		if want {
+			return populate(node, leaf, prop)
+		}
+
+		node[leaf] = map[string]any{}
 	case prop.Type.Contains("array"):
 		if !want {
 			node[leaf] = []any{}
@@ -340,6 +410,11 @@ func (p predicateInput) set(path []string, want bool, literal any, presence bool
 		}
 
 		if list, ok := node[leaf].([]any); ok && len(list) > 0 {
+			return true
+		}
+
+		if len(path) == 3 && path[1] == "internal" && p.samples[leaf] != nil {
+			node[leaf] = []any{cloneValue(p.samples[leaf])}
 			return true
 		}
 
@@ -405,4 +480,182 @@ func alternativeString(node map[string]any, key string, literal any, prop spec.S
 	}
 
 	return false
+}
+
+// Resolve only literal map lookups. A dynamic key or a variable bound to an
+// arbitrary template context cannot be mapped back to a module value.
+func lookupPath(fn string, args []parse.Node) []string {
+	var (
+		path []string
+		keys []parse.Node
+	)
+
+	switch fn {
+	case "get", "index":
+		if len(args) < 2 {
+			return nil
+		}
+
+		path = valuePath(args[0])
+		keys = args[1:]
+	case "dig":
+		if len(args) < 3 {
+			return nil
+		}
+
+		path = valuePath(args[len(args)-1])
+		keys = args[:len(args)-2]
+	default:
+		return nil
+	}
+
+	if len(path) == 0 {
+		return nil
+	}
+
+	path = slices.Clone(path)
+
+	for _, arg := range keys {
+		name, ok := arg.(*parse.StringNode)
+		if !ok {
+			return nil
+		}
+
+		path = append(path, name.Text)
+	}
+
+	return path
+}
+
+// Probe the two sides of an integral threshold. The complete candidate is
+// subsequently checked against the module schema and the actual template.
+func (p predicateInput) threshold(op string, args []parse.Node, want bool) bool {
+	n, ok := args[1].(*parse.NumberNode)
+	if !ok || !n.IsInt {
+		return false
+	}
+
+	field := args[0]
+	if pipe, ok := field.(*parse.PipeNode); ok && len(pipe.Cmds) == 1 {
+		cmd := pipe.Cmds[0].Args
+		if len(cmd) == 2 && (cmd[0].String() == "int" || cmd[0].String() == "int64") {
+			field = cmd[1]
+		}
+	}
+
+	path := valuePath(field)
+
+	node, parent := p.parent(path)
+	if node == nil {
+		return false
+	}
+
+	leaf := path[len(path)-1]
+
+	prop := parent.Properties[leaf]
+	if !prop.Type.Contains("integer") && !prop.Type.Contains("number") {
+		return false
+	}
+
+	value := n.Int64
+
+	switch op {
+	case "gt", "le":
+		if want == (op == "gt") {
+			value++
+		}
+	case "lt", "ge":
+		if want == (op == "lt") {
+			value--
+		}
+	case "eq", "ne":
+		if want == (op == "ne") {
+			value++
+		}
+	default:
+		return false
+	}
+
+	node[leaf] = value
+
+	return true
+}
+
+// A membership check can place the variable on either side. For a fixed
+// list, choose an enum member inside or outside that list.
+func (p predicateInput) enumMembership(field, collection parse.Node, want bool) bool {
+	pipe, ok := collection.(*parse.PipeNode)
+	if !ok || len(pipe.Cmds) != 1 {
+		return false
+	}
+
+	args := pipe.Cmds[0].Args
+	if len(args) < 2 || args[0].String() != "list" {
+		return false
+	}
+
+	names := map[string]bool{}
+
+	for _, arg := range args[1:] {
+		s, ok := arg.(*parse.StringNode)
+		if !ok {
+			return false
+		}
+
+		names[s.Text] = true
+	}
+
+	path := valuePath(field)
+
+	node, parent := p.parent(path)
+	if node == nil {
+		return false
+	}
+
+	leaf := path[len(path)-1]
+	for _, entry := range parent.Properties[leaf].Enum {
+		if name, ok := entry.(string); ok && names[name] == want {
+			node[leaf] = name
+			return true
+		}
+	}
+
+	return false
+}
+
+// A direct field inside a range refers to the current element. Work on
+// the candidate's copy and validate the resulting array before rendering.
+func (p predicateInput) rangeField(loop, condition *parse.PipeNode, want bool) bool {
+	if len(condition.Cmds) != 1 || len(condition.Cmds[0].Args) != 1 {
+		return false
+	}
+
+	field, ok := condition.Cmds[0].Args[0].(*parse.FieldNode)
+	if !ok || len(field.Ident) != 1 {
+		return false
+	}
+
+	path := valuePath(loop)
+
+	node, parent := p.parent(path)
+	if node == nil {
+		return false
+	}
+
+	leaf := path[len(path)-1]
+	items := parent.Properties[leaf].Items
+
+	list, ok := node[leaf].([]any)
+	if !ok || len(list) == 0 || items == nil || items.Schema == nil {
+		return false
+	}
+
+	first, ok := list[0].(map[string]any)
+	if !ok {
+		return false
+	}
+
+	q := predicateInput{values: chartutil.Values{p.key: first}, key: p.key, schema: items.Schema, adaptive: true}
+
+	return q.set([]string{p.key, field.Ident[0]}, want, nil, false)
 }

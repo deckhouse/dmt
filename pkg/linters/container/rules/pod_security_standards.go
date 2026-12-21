@@ -18,9 +18,12 @@ package rules
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/deckhouse/dmt/internal/flags"
 	"github.com/deckhouse/dmt/internal/pss"
@@ -103,7 +106,7 @@ func (r *PodSecurityStandardsRule) checkObject(ctx context.Context, object stora
 
 	errorList := r.errorList.WithFilePath(object.GetPath()).WithObjectID(object.Identity())
 
-	violations, err := pss.Eval(ctx, pod, inventory)
+	violations, err := evaluatePod(ctx, pod, inventory)
 	if err != nil {
 		errorList.Errorf("Cannot check Pod Security Standards: %v", err)
 
@@ -262,4 +265,40 @@ func nested(m map[string]any, path ...string) map[string]any {
 	}
 
 	return m
+}
+
+// Cache only successful checks of identical pods under identical exceptions.
+// Neither pod values nor the cache survive the module's matrix run.
+type podCacheKey struct{}
+
+func WithPodCache(ctx context.Context) context.Context {
+	return context.WithValue(ctx, podCacheKey{}, new(sync.Map))
+}
+
+func evaluatePod(ctx context.Context, pod, inventory map[string]any) ([]pss.Violation, error) {
+	var key [sha256.Size]byte
+
+	cache, _ := ctx.Value(podCacheKey{}).(*sync.Map)
+	if cache != nil {
+		data, err := json.Marshal([]any{pod, inventory})
+		if err != nil {
+			cache = nil
+		} else {
+			key = sha256.Sum256(data)
+			if result, ok := cache.Load(key); ok {
+				return result.([]pss.Violation), nil
+			}
+		}
+	}
+
+	violations, err := pss.Eval(ctx, pod, inventory)
+	if err != nil {
+		return violations, fmt.Errorf("evaluate pod security standards: %w", err)
+	}
+
+	if cache != nil {
+		cache.Store(key, violations)
+	}
+
+	return violations, nil
 }

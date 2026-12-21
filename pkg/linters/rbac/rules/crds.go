@@ -17,12 +17,14 @@ limitations under the License.
 package rules
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"sigs.k8s.io/yaml"
 
@@ -127,4 +129,30 @@ func moduleCRDs(modulePath string) ([]crdInfo, []error) {
 	})
 
 	return out, skipped
+}
+
+type cachedCRDs struct {
+	path string
+	load func() []crdInfo
+}
+
+// WithModuleCRDs shares the module's source declarations across matrix renders.
+// A new lint run always reads the files again.
+func WithModuleCRDs(ctx context.Context, path string) context.Context {
+	return context.WithValue(ctx, cachedCRDKey{}, cachedCRDs{path, sync.OnceValue(func() []crdInfo {
+		crds, _ := moduleCRDs(path)
+		return crds
+	})})
+}
+
+type cachedCRDKey struct{}
+
+func sourceCRDs(ctx context.Context, path string) []crdInfo {
+	if cached, ok := ctx.Value(cachedCRDKey{}).(cachedCRDs); ok && cached.path == path {
+		return cached.load()
+	}
+
+	crds, _ := moduleCRDs(path)
+
+	return crds
 }

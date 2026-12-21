@@ -64,69 +64,48 @@ func newAlertDoc(row fields, source string) AlertDoc {
 	return a
 }
 
-type AlertDocs []AlertDoc
+// Prefer the reference pass, then monitoring files, then inline rules.
+// The product edition is independent of the OpenAPI edition used to render.
+func (c *Collector) documentAlert(row fields, dir string) {
+	var file string
 
-func (docs *AlertDocs) Add(c *Collector, dir string) {
-	editions := map[string]string{"modules": "ce", "ee/modules": "ee", "ee/be/modules": "be", "ee/fe/modules": "fe", "ee/se/modules": "se", "ee/se-plus/modules": "se-plus"}
+	for _, src := range row["sources"].([]fields) {
+		candidate := src["file"].(string)
+		if slices.Contains(src["variants"].([]string), "deckhouse-alerts") {
+			file = candidate
+			row["documented"] = true
 
-	edition, ok := editions[path.Dir(dir)]
-	if !ok {
-		return
-	}
-
-	for _, a := range c.alertDocs {
-		a.Module = c.module
-		a.ModuleURL = path.Base(dir)
-		a.Source = path.Join(dir, a.Source)
-
-		a.Edition = edition
-		if a.Source == "modules/002-deckhouse/monitoring/prometheus-rules/licensing.yaml" {
-			a.Edition = "be"
+			break
 		}
 
-		*docs = append(*docs, a)
-	}
-}
-
-// AddStandalone builds the catalog from observed rules, including those
-// declared inline. An external module has no Deckhouse product directory
-// from which to infer an edition. Prefer the actual rule file over a helper.
-func (docs *AlertDocs) AddStandalone(c *Collector) {
-	for _, row := range c.rows("alerts") {
-		var file string
-
-		for _, src := range row["sources"].([]fields) {
-			candidate := src["file"].(string)
-			if strings.HasPrefix(candidate, "monitoring/prometheus-rules/") {
-				file = candidate
-				break
-			}
-
-			if file == "" {
-				file = candidate
-			}
+		if file == "" || (strings.HasPrefix(candidate, "monitoring/prometheus-rules/") && !strings.HasPrefix(file, "monitoring/prometheus-rules/")) {
+			file = candidate
 		}
-
-		a := newAlertDoc(row, file)
-		a.Module, a.ModuleURL = c.module, c.module
-		*docs = append(*docs, a)
 	}
-}
 
-func (docs AlertDocs) Report() fields {
-	key := func(a AlertDoc) string {
-		return strings.ToLower(strings.Join([]string{a.Name, a.Module, a.Severity, a.Description, a.Source}, " "))
+	doc := newAlertDoc(row, file)
+	doc.ModuleURL = c.module
+
+	if dir != "" {
+		editions := map[string]string{"modules": "ce", "ee/modules": "ee", "ee/be/modules": "be", "ee/fe/modules": "fe", "ee/se/modules": "se", "ee/se-plus/modules": "se-plus"}
+		doc.ModuleURL = path.Base(dir)
+		doc.Source = path.Join(dir, file)
+
+		doc.Edition = editions[path.Dir(dir)]
+		if doc.Source == "modules/002-deckhouse/monitoring/prometheus-rules/licensing.yaml" {
+			doc.Edition = "be"
+		}
 	}
-	slices.SortStableFunc(docs, func(a, b AlertDoc) int { return strings.Compare(key(a), key(b)) })
 
-	// Multiple OpenAPI editions can expose the same documentation entry.
-	seen := make(map[AlertDoc]bool, len(docs))
-	unique := slices.DeleteFunc(slices.Clone(docs), func(a AlertDoc) bool {
-		duplicate := seen[a]
-		seen[a] = true
+	row["sourceFile"] = doc.Source
+	row["moduleUrl"] = doc.ModuleURL
 
-		return duplicate
-	})
+	row["edition"] = doc.Edition
+	if doc.Summary != "" && doc.Summary != row["summary"] {
+		row["documentationSummary"] = doc.Summary
+	}
 
-	return fields{"alerts": unique}
+	if doc.Severity != row["severity"] {
+		row["documentationSeverity"] = doc.Severity
+	}
 }

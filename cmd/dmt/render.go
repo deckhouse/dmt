@@ -37,8 +37,9 @@ type renderFlags struct {
 
 func (f *renderFlags) register(cmd *cobra.Command) {
 	flags := cmd.Flags()
+
 	flags.StringVarP(&f.output, "output", "o", "", "parent directory for output (defaults to each module root)")
-	flags.IntVar(&f.limit, "matrix-limit", 100, "maximum automatic variants per edition including default, excluding mandatory profiles and scenarios")
+	flags.IntVar(&f.limit, "matrix-limit", 100, "automatic variants per edition including default, excluding mandatory profiles and scenarios (setting this disables adaptive extension)")
 	flags.StringVar(&f.scenarios, "scenarios", "", "YAML file with additional named values and capabilities")
 	flags.BoolVar(&f.require, "require-coverage", false, "fail unless every template branch outcome is confirmed")
 }
@@ -93,6 +94,7 @@ func newRenderCommand() *cobra.Command {
 			}
 
 			if inventory {
+				opts.Adaptive = !cmd.Flags().Changed("matrix-limit")
 				return inventorycmd.RunCombined(cmd.Context(), moduleDir(args), f.output, opts)
 			}
 
@@ -138,6 +140,7 @@ func newInventoryCommand() *cobra.Command {
 			}
 
 			opts.ProjectInventory = projected
+			opts.Adaptive = !cmd.Flags().Changed("matrix-limit") && !projected
 
 			return inventorycmd.Run(cmd.Context(), moduleDir(args), f.output, opts, only)
 		},

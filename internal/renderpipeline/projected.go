@@ -118,7 +118,7 @@ func (h planHooks) projectedPlan(schema *spec.Schema, key string, base chartutil
 			// default sweep, preserving the ordinary planner's feedback loop.
 			if i == 0 {
 				budget := limit - required
-				for v := range targetedVariants(tracker, schema, key, base) {
+				for v := range targetedVariants(tracker, schema, key, base, h) {
 					if budget == 0 {
 						report.truncated = true
 						return

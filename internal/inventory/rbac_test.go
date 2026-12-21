@@ -80,7 +80,7 @@ rules: [{resources: [pods],verbs: [list]}]`)}))
 	s := NewSummary()
 	s.Add(parent)
 	s.Add(leaf)
-	data, err := json.Marshal(s)
+	data, err := json.Marshal(s.Resolve()[ModuleEdition{Module: "demo", Edition: "default"}])
 	require.NoError(t, err)
 
 	var result UserAuthz
@@ -88,7 +88,13 @@ rules: [{resources: [pods],verbs: [list]}]`)}))
 
 	for _, key := range []string{"Admin", "aggregatedRoles"} {
 		require.Len(t, result[key], 2)
-		require.ElementsMatch(t, []string{"matrix-0001", "projected-0001-default"}, result[key][1]["variants"])
+
+		if key == "Admin" {
+			for _, row := range result[key] {
+				require.NotContains(t, row, "variants")
+			}
+		}
+
 		require.Len(t, result[key][0]["rules"], 1)
 		require.Empty(t, result[key][1]["rules"])
 	}
@@ -135,7 +141,7 @@ rules: [{resources: [pods], verbs: [list,get]}]`),
 	s := NewSummary()
 	s.Add(base)
 	s.Add(module)
-	data, err := json.Marshal(s)
+	data, err := json.Marshal(s.Resolve()[ModuleEdition{Module: "demo", Edition: "default"}])
 	require.NoError(t, err)
 
 	var result UserAuthz
@@ -144,21 +150,16 @@ rules: [{resources: [pods], verbs: [list,get]}]`),
 	// excludes list in web, but independent module matrices cannot be joined.
 	require.Len(t, result["ClusterEditor"], 2)
 
+	verbs := make([]any, 0, len(result["ClusterEditor"]))
+
 	for _, row := range result["ClusterEditor"] {
 		require.Equal(t, "Admin", row["sourceAccessLevel"])
 		require.Equal(t, "demo", row["module"])
-		require.Len(t, row["variants"], 1)
-
-		verbs := row["rules"].([]any)[0].(fields)["verbs"]
-		switch row["variants"].([]any)[0] {
-		case "web":
-			require.Equal(t, []any{"get"}, verbs)
-		case "matrix-0001":
-			require.Equal(t, []any{"get", "list"}, verbs)
-		default:
-			t.Fatalf("unexpected contribution %v", row)
-		}
+		require.NotContains(t, row, "variants")
+		verbs = append(verbs, row["rules"].([]any)[0].(fields)["verbs"])
 	}
+
+	require.ElementsMatch(t, []any{[]any{"get"}, []any{"get", "list"}}, verbs)
 }
 
 func TestUserAuthzDistinctResourceNames(t *testing.T) {
@@ -229,7 +230,7 @@ spec: {containers: [{name: app, image: demo}]}`),
 	summary := func(c *Collector) string {
 		s := NewSummary()
 		s.Add(c)
-		data, err := json.Marshal(s)
+		data, err := json.Marshal(s.Resolve()[ModuleEdition{Module: "demo", Edition: "default"}])
 		require.NoError(t, err)
 
 		return string(data)

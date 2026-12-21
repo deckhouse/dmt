@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/deckhouse/dmt/internal/flags"
 )
 
 func TestRunLintMultiple(t *testing.T) {
@@ -20,8 +22,16 @@ func TestRunLintMultiple(t *testing.T) {
 	require.NoError(t, err, "Should handle multiple directories")
 }
 
-func TestLintCmdFunc(_ *testing.T) {
-	// Test with no arguments (should default to current directory)
-	// This is a basic test to ensure the function doesn't panic
-	// In a real test, we would need to mock the dependencies
+func TestLintMatrixFlags(t *testing.T) {
+	oldMatrix, oldLimit := flags.Matrix, flags.MatrixLimit
+
+	t.Cleanup(func() { flags.Matrix, flags.MatrixLimit = oldMatrix, oldLimit })
+
+	lint := flags.InitLintFlagSet()
+
+	require.False(t, flags.Matrix)
+	require.Equal(t, 100, flags.MatrixLimit)
+	require.NoError(t, lint.Parse([]string{"--matrix", "--matrix-limit", "5"}))
+	require.True(t, flags.Matrix)
+	require.Equal(t, 5, flags.MatrixLimit)
 }

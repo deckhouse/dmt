@@ -43,7 +43,7 @@ variables:
   DMT_MATRIX:
     value: "false"
     options: ["false", "true"]
-    description: dmt-verify:deckhouse renders and lints all template variants (--matrix)
+    description: dmt-verify:deckhouse enables matrix linting (--matrix)
   DMT_MATRIX_LIMIT:
     value: ""
     description: Max value combinations per module (--matrix-limit); empty = default

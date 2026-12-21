@@ -279,3 +279,22 @@ func TestMatrixProbeSkipsOnlyIndependentBranchlessFiles(t *testing.T) {
 		require.True(t, branch.Then, branch.File)
 	}
 }
+
+func TestUnreachableOutcomes(t *testing.T) {
+	tracker := chart(t, `{{ if false }}{{if .Values.flag}}{{end}}{{end}}
+{{range splitList "," .Values.text}}{{end}}
+{{range splitList "" .Values.text}}{{end}}`)
+	require.NoError(t, tracker.Observe(t.Context(), "default", "demo", map[string]any{"text": ""}, nil))
+	report := tracker.Report()
+	require.Equal(t, 4, report.Unreachable)
+	require.Equal(t, 4, report.Total)
+	require.Equal(t, 3, report.Hit)
+	require.False(t, tracker.branches[0].Then)
+	require.False(t, tracker.Needs(1, true))
+	require.False(t, tracker.Needs(1, false))
+	require.False(t, tracker.Needs(2, false))
+	require.True(t, tracker.Needs(3, true))
+	require.False(t, tracker.Complete())
+	require.NoError(t, tracker.Observe(t.Context(), "second", "demo", map[string]any{"text": "a"}, nil))
+	require.True(t, tracker.Complete())
+}

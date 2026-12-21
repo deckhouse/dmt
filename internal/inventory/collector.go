@@ -47,7 +47,6 @@ func Validate(only []string) error {
 // each variant while identical observations across variants share sources.
 type Collector struct {
 	aliases                    map[string][]string
-	alertDocs                  []AlertDoc
 	domainTemplate             string
 	images                     render.ImageIndex
 	webInterfaces              map[string]string
@@ -224,6 +223,10 @@ func (c *Collector) rows(section string) []fields {
 		// Both monitoring APIs can emit the same alert. Keep its resource
 		// identity and group on each source, not in the alert identity.
 		if section == "alerts" {
+			if description, ok := row["description"].(string); ok {
+				row["description"] = documentationLinks.Replace(description)
+			}
+
 			id := alertKey(row)
 			for _, src := range sources {
 				maps.Copy(src, pick(row, "apiVersion", "kind", "name", "namespace", "group", "referenceOnly"))
@@ -254,17 +257,35 @@ func (c *Collector) rows(section string) []fields {
 }
 
 func (c *Collector) Report() any {
+	result := c.ReportForModule("")
+	summary := NewSummary()
+	summary.Add(c)
+	summary.Resolve()[ModuleEdition{Module: c.module, Edition: c.edition}].Apply(result)
+
+	return result
+}
+
+// ReportForModule takes a Deckhouse-relative module directory, or an empty
+// string for a standalone module.
+func (c *Collector) ReportForModule(dir string) fields {
 	result := fields{"module": c.module, "edition": c.edition, "schemaVersion": 1}
 	if len(c.diagnostics) > 0 {
 		result["diagnostics"] = slices.Sorted(maps.Keys(c.diagnostics))
 	}
 
 	for name := range c.entries {
-		result[name] = c.rows(name)
-	}
+		rows := c.rows(name)
+		for _, row := range rows {
+			if name == "alerts" {
+				c.documentAlert(row, dir)
+			}
 
-	if c.entries["rbac"] != nil {
-		result["aggregatedRoles"] = c.rbacRoles.resolve()
+			delete(row, "sources")
+		}
+
+		if len(rows) > 0 {
+			result[name] = rows
+		}
 	}
 
 	return result

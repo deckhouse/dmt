@@ -51,6 +51,7 @@ type Source struct {
 	// caps the combinations per module.
 	matrix      bool
 	matrixLimit int
+	fixedLimit  bool
 }
 
 var _ manager.Source = (*Source)(nil)
@@ -58,31 +59,21 @@ var _ manager.Source = (*Source)(nil)
 // Option customizes a Source at construction time.
 type Option func(*Source)
 
-// WithMatrix enables matrix mode with the given per-module combination limit. A
-// non-positive limit falls back to the matrix package default. It is the
-// programmatic equivalent of the --matrix / --matrix-limit flags, and lets callers
-// (e.g. tests running cases in parallel) opt in without touching process-global
-// flags.
+// WithMatrix configures matrix rendering. A non-positive limit enables adaptive inputs.
 func WithMatrix(enabled bool, limit int) Option {
 	return func(s *Source) {
 		s.matrix = enabled
 
 		if limit > 0 {
 			s.matrixLimit = limit
+			s.fixedLimit = true
 		}
 	}
 }
 
 // NewSource lints every module found under dir.
 func NewSource(dir string, opts ...Option) *Source {
-	s := &Source{
-		dir: dir,
-
-		// Default to the process-global flags so the CLI keeps working; the options
-		// override them for programmatic callers.
-		matrix:      flags.Matrix,
-		matrixLimit: flags.MatrixLimit,
-	}
+	s := &Source{dir: dir}
 
 	for _, opt := range opts {
 		opt(s)
@@ -108,11 +99,11 @@ func (s *Source) Close() {}
 // read is reported as a finding and skipped, not returned as an error: one broken
 // module must not cost the caller the findings of every other.
 //
-// Modules are handed to yield as they are built rather than collected: under
-// --matrix one module becomes many renders, and yield blocks while the linters are
+// Modules are handed to yield as they are built rather than collected: in
+// matrix mode one module becomes many renders, and yield blocks while the linters are
 // busy, so only a bounded number of them is ever resident.
 func (s *Source) Targets(
-	_ context.Context,
+	ctx context.Context,
 	cfg *config.RootConfig,
 	errorList *errors.LintRuleErrorsList,
 	yield func(manager.Target) bool,
@@ -153,7 +144,11 @@ func (s *Source) Targets(
 	log.Info("Found modules", slog.Int("count", len(valid)))
 
 	for _, path := range valid {
-		if !s.push(path, vals, globalValues, cfg, errorList, yield) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		if !s.push(ctx, path, vals, globalValues, cfg, errorList, yield) {
 			return nil
 		}
 	}
@@ -164,6 +159,7 @@ func (s *Source) Targets(
 // push renders every variant of one module and hands each to yield, returning false
 // once yield has asked the run to stop.
 func (s *Source) push(
+	ctx context.Context,
 	path string,
 	vals chartutil.Values,
 	globalValues *spec.Schema,
@@ -172,6 +168,17 @@ func (s *Source) push(
 	yield func(manager.Target) bool,
 ) bool {
 	moduleName := filepath.Base(path)
+	if s.matrix && fsutils.IsDir(filepath.Join(path, "templates")) {
+		mdl := s.render(path, moduleName, variant{}, vals, globalValues, cfg, errorList)
+		if mdl != nil {
+			if !yield(manager.Target{Module: mdl, Scope: scopes.Static, ModuleID: path, Variant: true}) {
+				return false
+			}
+
+			return s.lintMatrix(ctx, mdl, errorList, yield)
+		}
+	}
+
 	running := true
 
 	s.forEachVariant(path, moduleName, errorList, func(v variant) bool {
@@ -203,8 +210,8 @@ type variant struct {
 	overrides chartutil.Values
 }
 
-// forEachVariant invokes fn for each render of a module, generated lazily. Without
-// --matrix that is the single default render (the generated values plus
+// forEachVariant invokes fn for each render of a module, generated lazily. Outside
+// matrix mode that is the single default render (the generated values plus
 // --values-file). With it, it is every value combination the module's openapi schema
 // describes, the default among them, streamed one at a time so a schema that expands
 // to millions of combinations is never materialized as a slice. fn returning false
@@ -257,7 +264,12 @@ func (s *Source) render(
 ) *modules.Module {
 	merged := mergeValues(vals, v.overrides)
 
-	mdl, err := modules.NewModule(path, &merged, globalValues, cfg, errorList)
+	build := modules.NewModule
+	if s.matrix {
+		build = modules.NewMatrixModule
+	}
+
+	mdl, err := build(path, &merged, globalValues, cfg, errorList)
 	if err == nil {
 		return mdl
 	}

@@ -38,6 +38,9 @@ import (
 var ErrIncompleteCoverage = errors.New("incomplete branch coverage")
 
 type Options struct {
+	// LintBase preserves the values of the original lint target, including -f.
+	LintBase         map[string]any
+	Adaptive         bool
 	AutoProject      bool
 	ProjectInventory bool
 	// ReuseInventory opts into replaying successful inventory observations
@@ -55,6 +58,8 @@ type Attempt struct {
 }
 
 type Report struct {
+	Adaptive     *AdaptiveStats    `json:"adaptive,omitempty"`
+	Missing      []MissingOutcome  `json:"-"`
 	Projection   *ProjectionReport `json:"projection,omitempty"`
 	ExcludedAxes [][]string        `json:"excludedAxes,omitempty"`
 	Reused       map[string]string `json:"reused,omitempty"`
@@ -120,9 +125,12 @@ func (m Module) run(ctx context.Context, ed Edition, opts Options, mode outputMo
 		return result, fmt.Errorf("resolve namespace: %w", err)
 	}
 
-	base, err := values.ComposeMatrixValues(m.Path, m.Name, m.Global, ed.ValuesFile)
-	if err != nil {
-		return result, fmt.Errorf("compose values: %w", err)
+	base := opts.LintBase
+	if base == nil {
+		base, err = values.ComposeMatrixValues(m.Path, m.Name, m.Global, ed.ValuesFile)
+		if err != nil {
+			return result, fmt.Errorf("compose values: %w", err)
+		}
 	}
 
 	chart, err := os.MkdirTemp("", "dmt-chart-*")
@@ -147,7 +155,16 @@ func (m Module) run(ctx context.Context, ed Edition, opts Options, mode outputMo
 		cache = snapshot.NewFileCache()
 	}
 
-	tracker, probeErr := coverage.NewForMatrix(ctx, chart, cache)
+	var (
+		tracker  *coverage.Tracker
+		probeErr error
+	)
+	if opts.LintBase != nil {
+		tracker, probeErr = coverage.NewForLint(ctx, chart)
+	} else {
+		tracker, probeErr = coverage.NewForMatrix(ctx, chart, cache)
+	}
+
 	if probeErr == nil {
 		defer tracker.Close()
 	} else {
@@ -258,7 +275,14 @@ func (m Module) run(ctx context.Context, ed Edition, opts Options, mode outputMo
 		active = 0
 	}
 
-	hooks := planHooks{reused: result.Reused, flush: flush}
+	hooks := planHooks{reused: result.Reused, flush: flush, lint: opts.LintBase != nil}
+	if mode == inventoryObjects || hooks.lint {
+		hooks.targets = make(targetTrace)
+		if opts.Adaptive {
+			hooks.adaptive = &adaptivePlan{}
+		}
+	}
+
 	if cache != nil {
 		hooks.warmProfile = cache.HasMonitoring()
 	}
@@ -366,8 +390,31 @@ func (m Module) run(ctx context.Context, ed Edition, opts Options, mode outputMo
 		}
 	}
 
+	if hooks.adaptive != nil && tracker != nil && probeErr == nil && !tracker.Complete() {
+		err := renderer.extend(ctx, hooks.adaptive, base, &result, hooks.targets, func(v Result) error { return consume(v, nil) })
+		if err != nil {
+			failures = append(failures, fmt.Errorf("adaptive inventory: %w", err))
+		}
+
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
+	}
+
+	if hooks.lint && hooks.adaptive != nil && tracker != nil && probeErr == nil && !tracker.Complete() {
+		renderer.negativeLint(ctx, hooks.adaptive, base, &result)
+
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
+	}
+
 	if tracker != nil {
 		result.Coverage = tracker.Report()
+		if hooks.targets != nil && result.Coverage.Status == "incomplete" {
+			result.Missing = hooks.targets.missing(result, tracker.Conditions())
+		}
+
 		if result.Projection != nil && result.Coverage.Status == "unknown" {
 			return result, errors.New("cannot establish projected inventory coverage")
 		}

@@ -68,7 +68,7 @@ func NewCoverageRule(excludeRules []pkg.StringRuleExclude, m pkg.Module, errorLi
 	}
 }
 
-func (r *CoverageRule) Check(_ context.Context) {
+func (r *CoverageRule) Check(ctx context.Context) {
 	modulePath := r.module.GetPath()
 	errorList := r.errorList.WithFilePath(rbacyaml.Filename)
 
@@ -83,7 +83,7 @@ func (r *CoverageRule) Check(_ context.Context) {
 
 	// A CRD document that does not parse is the openapi linter's finding; its resource is judged as
 	// external until it parses.
-	crds, _ := moduleCRDs(modulePath)
+	crds := sourceCRDs(ctx, modulePath)
 
 	// The stub is written into the file; a symbolic link would be replaced by a file of its own.
 	info, err := os.Lstat(rbacyaml.Path(modulePath))

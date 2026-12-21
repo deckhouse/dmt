@@ -27,6 +27,7 @@ import (
 	"github.com/deckhouse/dmt/internal/flags"
 	"github.com/deckhouse/dmt/internal/modules"
 	"github.com/deckhouse/dmt/internal/set"
+	"github.com/deckhouse/dmt/pkg"
 	"github.com/deckhouse/dmt/pkg/config"
 	"github.com/deckhouse/dmt/pkg/config/global"
 	"github.com/deckhouse/dmt/pkg/errors"
@@ -291,4 +292,11 @@ func TestPlainTargetsDoNotBlockTheSource(t *testing.T) {
 	require.NoError(t, m.Run(t.Context()))
 
 	assert.NotEmpty(t, m.GetErrors(), "the target still has to be linted by the time Run returns")
+}
+
+func TestDedupeErrorsPreservesDistinctLines(t *testing.T) {
+	a := pkg.LinterError{FilePath: "templates/example.yaml", LineNumber: 3, Text: "same warning"}
+	b := a
+	b.LineNumber = 6
+	require.Equal(t, []pkg.LinterError{a, b}, dedupeErrors([]pkg.LinterError{a, a, b, b}))
 }

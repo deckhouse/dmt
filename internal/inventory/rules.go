@@ -35,6 +35,14 @@ import (
 	"github.com/deckhouse/dmt/internal/modules/render"
 )
 
+// Built-in render profiles use placeholder hosts for the same documentation.
+var documentationLinks = strings.NewReplacer(
+	"https://documentation.dmt.invalid/", "https://deckhouse.io/",
+	"http://documentation.dmt.invalid/", "https://deckhouse.io/",
+	"https://documentation.kube.company.my/", "https://deckhouse.io/",
+	"http://documentation.kube.company.my/", "https://deckhouse.io/",
+)
+
 func alertKey(row fields) string {
 	data, _ := json.Marshal(pick(row, "alert", "expr", "labels", "for", "markupFormat", "summary", "description"))
 	return string(data)
@@ -152,10 +160,6 @@ func (c *Collector) addGroups(path, variant, text string) error {
 
 		for _, group := range groups {
 			collectAlerts(group, func(_ string, row fields) {
-				if variant == "deckhouse-alerts" {
-					c.alertDocs = append(c.alertDocs, newAlertDoc(row, path))
-				}
-
 				row["referenceOnly"] = true
 				record(c.entries["alerts"], path, variant, row)
 			})

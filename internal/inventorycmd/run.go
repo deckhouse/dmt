@@ -38,11 +38,101 @@ type indexEntry struct {
 	Edition   string           `json:"edition"`
 	Status    string           `json:"status"`
 	Inventory string           `json:"inventory,omitempty"`
-	Coverage  string           `json:"coverage,omitempty"`
 }
 type index struct {
 	SchemaVersion int          `json:"schemaVersion"`
 	Entries       []indexEntry `json:"entries"`
+}
+
+type incompleteReport struct {
+	SchemaVersion int               `json:"schemaVersion"`
+	Entries       []incompleteEntry `json:"entries"`
+}
+
+type incompleteEntry struct {
+	Module       string                          `json:"module"`
+	Edition      string                          `json:"edition"`
+	Strategy     string                          `json:"strategy"`
+	MatrixLimit  int                             `json:"matrixLimit"`
+	ReasonCounts map[string]int                  `json:"reasonCounts"`
+	Missing      []renderpipeline.MissingOutcome `json:"missingOutcomes"`
+}
+
+func (r *incompleteReport) add(module, edition string, limit int, report renderpipeline.Report) {
+	counts := make(map[string]int)
+	for _, gap := range report.Missing {
+		counts[gap.Reason]++
+	}
+
+	r.Entries = append(r.Entries, incompleteEntry{
+		Module:       module,
+		Edition:      edition,
+		Strategy:     report.Strategy,
+		MatrixLimit:  limit,
+		ReasonCounts: counts,
+		Missing:      report.Missing,
+	})
+}
+
+type reports struct {
+	incomplete incompleteReport
+	index      index
+	summary    *inventory.Summary
+	documents  map[string]map[string]any
+}
+
+func newReports() *reports {
+	return &reports{
+		incomplete: incompleteReport{SchemaVersion: 1, Entries: []incompleteEntry{}},
+		index:      index{SchemaVersion: 1, Entries: []indexEntry{}},
+		summary:    inventory.NewSummary(),
+		documents:  make(map[string]map[string]any),
+	}
+}
+
+func removeLegacyReport(path string) error {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove stale report: %w", err)
+	}
+
+	return nil
+}
+
+// Resolve access levels after collecting all modules. A selector may match
+// a role discovered later, even when the owner has already been rendered.
+func (r *reports) write(root string) error {
+	var failures []error
+
+	access := r.summary.Resolve()
+	for i := range r.index.Entries {
+		entry := &r.index.Entries[i]
+		if entry.Inventory == "" {
+			continue
+		}
+
+		doc := r.documents[entry.Inventory]
+		access[inventory.ModuleEdition{Module: entry.Module, Edition: entry.Edition}].Apply(doc)
+
+		file := filepath.Join(root, entry.Inventory)
+		if err := renderpipeline.WriteJSON(file, doc); err != nil {
+			failures = append(failures, fmt.Errorf("write inventory %s: %w", file, err))
+			entry.Status = "failed"
+			entry.Inventory = ""
+
+			continue
+		}
+
+		failures = append(failures, removeLegacyReport(filepath.Join(filepath.Dir(file), "coverage.json")))
+	}
+
+	failures = append(failures,
+		removeLegacyReport(filepath.Join(root, "user-authz.json")),
+		removeLegacyReport(filepath.Join(root, "deckhouse-alerts.json")),
+		renderpipeline.WriteJSON(filepath.Join(root, "incomplete.json"), r.incomplete),
+		renderpipeline.WriteJSON(filepath.Join(root, "index.json"), r.index),
+	)
+
+	return errors.Join(failures...)
 }
 
 func Run(ctx context.Context, dir, output string, opts renderpipeline.Options, only []string) error {
@@ -83,15 +173,7 @@ func run(ctx context.Context, dir, output string, opts renderpipeline.Options, o
 		}
 	}
 
-	idx := index{SchemaVersion: 1, Entries: []indexEntry{}}
-
-	var (
-		docs    inventory.AlertDocs
-		summary *inventory.Summary
-	)
-	if root != "" {
-		summary = inventory.NewSummary()
-	}
+	reports := newReports()
 
 	opts.TrackImages = len(only) == 0 || slices.Contains(only, "images")
 
@@ -103,7 +185,7 @@ func run(ctx context.Context, dir, output string, opts renderpipeline.Options, o
 		base := root
 		if base == "" {
 			base = filepath.Join(m.Path, "inventory")
-			idx.Entries = []indexEntry{}
+			reports = newReports()
 		}
 
 		var target string
@@ -127,25 +209,25 @@ func run(ctx context.Context, dir, output string, opts renderpipeline.Options, o
 			}
 
 			entry := indexEntry{Branches: coverage.Summary{Status: "unknown"}, Module: m.Name, Edition: ed.Name, Status: "failed"}
-			err := publish(ctx, m, ed, base, rel, opts, only, &entry, summary, &docs, target)
+			err := collectEdition(ctx, m, ed, rel, opts, only, &entry, reports, target)
 
 			if opts.ProjectInventory && err != nil && !errors.Is(err, renderpipeline.ErrIncompleteCoverage) {
 				return err
 			}
 
-			idx.Entries = append(idx.Entries, entry)
+			reports.index.Entries = append(reports.index.Entries, entry)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("edition %s: %w", ed.Name, err))
 			}
 		}
 
 		if root == "" {
-			failures = append(failures, renderpipeline.WriteJSON(filepath.Join(base, "index.json"), idx))
+			failures = append(failures, reports.write(base))
 		}
 
 		return errors.Join(failures...)
 	})
-	if opts.ProjectInventory && len(idx.Entries) == 0 {
+	if opts.ProjectInventory && len(reports.index.Entries) == 0 {
 		return errors.Join(walkErr, errors.New("no projected inventory published"))
 	}
 
@@ -157,28 +239,10 @@ func run(ctx context.Context, dir, output string, opts renderpipeline.Options, o
 		return nil
 	}
 
-	var summaryErr error
-
-	summaryPath := filepath.Join(root, "user-authz.json")
-	if len(only) == 0 || slices.Contains(only, "rbac") {
-		summaryErr = renderpipeline.WriteJSON(summaryPath, summary)
-	} else if err := os.Remove(summaryPath); err != nil && !os.IsNotExist(err) {
-		summaryErr = err
-	}
-
-	alertPath := filepath.Join(root, "deckhouse-alerts.json")
-
-	var alertErr error
-	if len(docs) > 0 {
-		alertErr = renderpipeline.WriteJSON(alertPath, docs.Report())
-	} else if err := os.Remove(alertPath); err != nil && !os.IsNotExist(err) {
-		alertErr = err
-	}
-
-	return errors.Join(walkErr, summaryErr, alertErr, renderpipeline.WriteJSON(filepath.Join(root, "index.json"), idx))
+	return errors.Join(walkErr, reports.write(root))
 }
 
-func publish(ctx context.Context, m renderpipeline.Module, ed renderpipeline.Edition, base, rel string, opts renderpipeline.Options, only []string, entry *indexEntry, summary *inventory.Summary, docs *inventory.AlertDocs, target string) error {
+func collectEdition(ctx context.Context, m renderpipeline.Module, ed renderpipeline.Edition, rel string, opts renderpipeline.Options, only []string, entry *indexEntry, reports *reports, target string) error {
 	c, err := inventory.New(m.Path, m.Name, ed.Name, only)
 	if err != nil {
 		return fmt.Errorf("initialize collector: %w", err)
@@ -225,46 +289,38 @@ func publish(ctx context.Context, m renderpipeline.Module, ed renderpipeline.Edi
 	// over with an empty collector so IDs and RBAC never mix between plans.
 	if opts.AutoProject && report.Projection != nil && runErr != nil && ctx.Err() == nil {
 		opts.AutoProject = false
-		return publish(ctx, m, ed, base, rel, opts, only, entry, summary, docs, target)
+		return collectEdition(ctx, m, ed, rel, opts, only, entry, reports, target)
 	}
 
 	if opts.ProjectInventory && runErr != nil && !errors.Is(runErr, renderpipeline.ErrIncompleteCoverage) {
 		return fmt.Errorf("collect projected inventory: %w", runErr)
 	}
 
-	inv := filepath.Join(rel, "inventory.json")
+	var moduleDir string
 
-	cov := filepath.Join(rel, "coverage.json")
-	if err := renderpipeline.WriteJSON(filepath.Join(base, inv), c.Report()); err != nil {
-		return fmt.Errorf("write inventory: %w", err)
-	}
+	if m.DeckhouseRoot != "" {
+		dir, err := filepath.Rel(m.DeckhouseRoot, m.Path)
+		if err != nil {
+			return fmt.Errorf("locate alert source: %w", err)
+		}
 
-	if err := renderpipeline.WriteJSON(filepath.Join(base, cov), report); err != nil {
-		return fmt.Errorf("write coverage: %w", err)
+		moduleDir = filepath.ToSlash(dir)
 	}
 
 	entry.Branches = report.Coverage.Summary
-	entry.Inventory = filepath.ToSlash(inv)
-	entry.Coverage = filepath.ToSlash(cov)
+	if entry.Branches.Status == "incomplete" {
+		reports.incomplete.add(m.Name, ed.Name, opts.Limit, report)
+	}
+
+	entry.Inventory = filepath.ToSlash(filepath.Join(rel, "inventory.json"))
+	doc := c.ReportForModule(moduleDir)
+	doc["coverage"] = report
+	reports.documents[entry.Inventory] = doc
+	reports.summary.Add(c)
 
 	entry.Status = "ok"
 	if runErr != nil && !errors.Is(runErr, renderpipeline.ErrIncompleteCoverage) {
 		entry.Status = "partial"
-	}
-
-	if summary != nil {
-		summary.Add(c)
-
-		if m.DeckhouseRoot == "" {
-			docs.AddStandalone(c)
-		} else if ed.Name == "default" {
-			rel, err := filepath.Rel(m.DeckhouseRoot, m.Path)
-			if err != nil {
-				return fmt.Errorf("locate alert source: %w", err)
-			}
-
-			docs.Add(c, filepath.ToSlash(rel))
-		}
 	}
 
 	if runErr != nil {

@@ -35,21 +35,28 @@ import (
 
 // Branch records whether each arm was reached in at least one successful probe.
 type Branch struct {
-	File        string `json:"file"`
-	Line        int    `json:"line"`
-	Offset      int    `json:"offset"`
-	Kind        string `json:"kind"`
-	Then        bool   `json:"then"`
-	Else        bool   `json:"else"`
-	ThenVariant string `json:"thenVariant,omitempty"`
-	ElseVariant string `json:"elseVariant,omitempty"`
+	HasElse         bool   `json:"-"`
+	ThenUnreachable string `json:"thenUnreachable,omitempty"`
+	ElseUnreachable string `json:"elseUnreachable,omitempty"`
+	File            string `json:"file"`
+	Line            int    `json:"line"`
+	Offset          int    `json:"offset"`
+	Kind            string `json:"kind"`
+	Then            bool   `json:"then"`
+	Else            bool   `json:"else"`
+	ThenVariant     string `json:"thenVariant,omitempty"`
+	ElseVariant     string `json:"elseVariant,omitempty"`
 }
 
 // Condition keeps the original predicate for scenario planning. It must not be
 // included in reports because its literals may contain sensitive data.
 type Condition struct {
-	helper string
-	scoped bool
+	guardIntact        bool
+	thenFail, elseFail string
+	// ExhaustiveEnum indicates an else outcome requiring an out-of-schema input.
+	ExhaustiveEnum bool
+	helper         string
+	scoped         bool
 	// Parent is the enclosing branch index (-1 at the template root).
 	Parent     int
 	ParentThen bool
@@ -61,6 +68,7 @@ type Condition struct {
 
 // Tracker accumulates branch evidence across variants of one module edition.
 type Tracker struct {
+	lint          bool
 	allowReuse    bool
 	directHelpers map[string]bool
 	projection    *probeProjection
@@ -74,6 +82,7 @@ type Tracker struct {
 	unknown       []string
 	observed      bool
 	hitOutcomes   int
+	excluded      int
 	failed        bool
 }
 
@@ -95,16 +104,21 @@ const initTrace = `{{$dmtTrace := dict}}{{$dmtRoot := $}}{{if and (kindIs "slice
 
 // New creates a probe chart. The caller must Close it after the final observation.
 func New(modulePath string) (*Tracker, error) {
-	return newTracker(context.Background(), modulePath, false, nil)
+	return newTracker(context.Background(), modulePath, false, nil, false)
 }
 
 // NewForMatrix requires a successful strict render before every observation.
 // The probe can then discard manifest text before nelm decodes it a second time.
 func NewForMatrix(ctx context.Context, modulePath string, cache *render.FileCache) (*Tracker, error) {
-	return newTracker(ctx, modulePath, true, cache)
+	return newTracker(ctx, modulePath, true, cache, false)
 }
 
-func newTracker(ctx context.Context, modulePath string, discard bool, cache *render.FileCache) (*Tracker, error) {
+// NewForLint tags direct fail calls only in the isolated diagnostic chart.
+func NewForLint(ctx context.Context, modulePath string) (*Tracker, error) {
+	return newTracker(ctx, modulePath, true, nil, true)
+}
+
+func newTracker(ctx context.Context, modulePath string, discard bool, cache *render.FileCache, lint bool) (*Tracker, error) {
 	files, err := render.LoadChartFiles(ctx, modulePath)
 	if err != nil {
 		return nil, fmt.Errorf("read chart for coverage: %w", err)
@@ -115,7 +129,7 @@ func newTracker(ctx context.Context, modulePath string, discard bool, cache *ren
 		return nil, fmt.Errorf("create coverage directory: %w", err)
 	}
 
-	t := &Tracker{dir: dir, allowReuse: discard && cache.CanReuseProbes(), branches: []Branch{}, unknown: []string{}}
+	t := &Tracker{lint: lint, dir: dir, allowReuse: discard && cache.CanReuseProbes(), branches: []Branch{}, unknown: []string{}}
 
 	// Collect definitions before editing calls, including forward references.
 	t.helpers = map[string]bool{}
@@ -298,6 +312,8 @@ func (t *Tracker) instrument(file string, data []byte, trees map[string]*parse.T
 func (t *Tracker) walk(file string, list *parse.ListNode, parent int, parentThen bool, helper string) {
 	scoped := parent >= 0 && (t.conditions[parent].scoped || (parentThen && t.conditions[parent].Kind != "if"))
 
+	intact := true
+
 	for _, node := range list.Nodes {
 		var (
 			branch *parse.BranchNode
@@ -321,10 +337,19 @@ func (t *Tracker) walk(file string, list *parse.ListNode, parent int, parentThen
 
 			continue
 		case *parse.ActionNode:
+			args := commandArgs(n.Pipe)
+			if len(n.Pipe.Decl) != 1 || n.Pipe.IsAssign || len(args) != 1 || args[0].String() != "list" {
+				intact = false
+			}
+
 			t.checkDynamic(file, n.Pipe, parent < 0 && helper == "")
+
 			continue
 		case *parse.TemplateNode:
+			intact = false
+
 			t.checkDynamic(file, n.Pipe, false)
+
 			continue
 		default:
 			continue
@@ -332,12 +357,30 @@ func (t *Tracker) walk(file string, list *parse.ListNode, parent int, parentThen
 
 		t.checkDynamic(file, branch.Pipe, false)
 		id := len(t.branches)
-		t.branches = append(t.branches, Branch{File: file, Line: branch.Line, Offset: int(branch.Position()), Kind: kind})
+		t.branches = append(t.branches, Branch{HasElse: branch.ElseList != nil, File: file, Line: branch.Line, Offset: int(branch.Position()), Kind: kind})
 
 		t.conditions = append(t.conditions, Condition{
 			helper: helper, scoped: scoped, Parent: parent, ParentThen: parentThen,
-			File: file, Offset: int(branch.Position()), Pipe: branch.Pipe, Kind: kind,
+			guardIntact: intact,
+			File:        file, Offset: int(branch.Position()), Pipe: branch.Pipe, Kind: kind,
 		})
+		if t.lint {
+			t.conditions[id].thenFail = tagFail(branch.List)
+			t.conditions[id].elseFail = tagFail(branch.ElseList)
+		}
+
+		intact = false
+		b := &t.branches[id]
+		t.classify(b, t.conditions[id])
+
+		if b.ThenUnreachable != "" {
+			t.excluded++
+		}
+
+		if b.ElseUnreachable != "" {
+			t.excluded++
+		}
+
 		if branch.ElseList == nil {
 			branch.ElseList = &parse.ListNode{NodeType: parse.NodeList}
 		}
@@ -427,13 +470,14 @@ func (t *Tracker) ObservePrepared(ctx context.Context, namespace, releaseName st
 
 // Observation holds uncommitted evidence from one successful main render.
 type Observation struct {
-	ticket *probeTicket
-	hits   string
-	err    error
+	expectedFail bool
+	ticket       *probeTicket
+	hits         string
+	err          error
 }
 
 func (t *Tracker) saturated() bool {
-	return len(t.branches) == 0 || (t.observed && t.hitOutcomes == 2*len(t.branches))
+	return len(t.branches) == 0 || (t.observed && t.hitOutcomes == 2*len(t.branches)-t.excluded)
 }
 
 func (t *Tracker) probeSnapshot(ctx context.Context) (*render.Snapshot, error) {
@@ -455,6 +499,10 @@ func (t *Tracker) probeSnapshot(ctx context.Context) (*render.Snapshot, error) {
 // Probe can run concurrently with other probes in the same batch.
 // Wait for the batch before recording any results or closing the tracker.
 func (t *Tracker) Probe(ctx context.Context, namespace, releaseName string, input *render.PreparedValues, extraAPIVersions []string) Observation {
+	return t.probe(ctx, namespace, releaseName, input, extraAPIVersions, "")
+}
+
+func (t *Tracker) probe(ctx context.Context, namespace, releaseName string, input *render.PreparedValues, extraAPIVersions []string, expected string) Observation {
 	if t.saturated() {
 		return Observation{}
 	}
@@ -469,6 +517,10 @@ func (t *Tracker) Probe(ctx context.Context, namespace, releaseName string, inpu
 		Path:     t.dir, Prepared: input, ExtraAPIVersions: extraAPIVersions, Strict: true,
 	})
 	if err != nil {
+		if expected != "" && strings.Contains(err.Error(), expected) {
+			return Observation{expectedFail: true}
+		}
+
 		return Observation{err: errors.New("instrumented chart failed to render")}
 	}
 
@@ -549,14 +601,14 @@ func (t *Tracker) recordHits(hits, variantID string) bool {
 	return true
 }
 
-// Complete requires both outcomes for every known branch and no unmeasured regions.
+// Complete requires every reachable outcome and no unmeasured regions.
 func (t *Tracker) Complete() bool {
 	if !t.observed || t.failed || len(t.unknown) != 0 {
 		return false
 	}
 
 	for _, b := range t.branches {
-		if !b.Then || !b.Else {
+		if b.Needs(true) || b.Needs(false) {
 			return false
 		}
 	}
@@ -565,9 +617,10 @@ func (t *Tracker) Complete() bool {
 }
 
 type Summary struct {
-	Status string `json:"status"`
-	Hit    int    `json:"hitOutcomes"`
-	Total  int    `json:"totalOutcomes"`
+	Status      string `json:"status"`
+	Hit         int    `json:"hitOutcomes"`
+	Total       int    `json:"totalOutcomes"`
+	Unreachable int    `json:"unreachableOutcomes,omitempty"`
 }
 
 type Report struct {
@@ -585,7 +638,7 @@ func (t *Tracker) Report() Report {
 		status = "unknown"
 	}
 
-	summary := Summary{Status: status, Total: 2 * len(t.branches)}
+	summary := Summary{Status: status, Total: 2*len(t.branches) - t.excluded, Unreachable: t.excluded}
 	for _, b := range t.branches {
 		if b.Then {
 			summary.Hit++
@@ -625,3 +678,9 @@ func (t *Tracker) HitAt(index int, then bool) bool {
 
 	return t.branches[index].Else
 }
+
+// Needs reports whether an outcome remains a target for generation.
+func (t *Tracker) Needs(index int, then bool) bool { return t.branches[index].Needs(then) }
+
+func (t *Tracker) Hits() int      { return t.hitOutcomes }
+func (o Observation) Valid() bool { return o.err == nil }

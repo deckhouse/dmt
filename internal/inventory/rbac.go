@@ -133,7 +133,7 @@ func (c *Collector) resolveRBAC(variant string, objects []render.Object) error {
 	return nil
 }
 
-// Summary is the shared-output user-authz.json. Resolution must happen after
+// Summary resolves the shared access levels. Resolution must happen after
 // discovery is complete because selectors may match roles from later modules.
 type Summary struct{ index roleIndex }
 
@@ -145,19 +145,51 @@ func (s *Summary) Add(c *Collector) {
 	}
 }
 
-func (s *Summary) MarshalJSON() ([]byte, error) {
-	u := make(UserAuthz)
-	u["aggregatedRoles"] = s.index.resolveInto(u)
-
-	data, err := json.Marshal(u)
-	if err != nil {
-		return nil, fmt.Errorf("marshal RBAC summary: %w", err)
-	}
-
-	return data, nil
+type ModuleEdition struct {
+	Module  string
+	Edition string
 }
 
-func (index roleIndex) resolve() []fields { return index.resolveInto(nil) }
+func (s *Summary) Resolve() map[ModuleEdition]UserAuthz {
+	u := make(UserAuthz)
+	if roles := s.index.resolveInto(u); len(roles) > 0 {
+		u["aggregatedRoles"] = roles
+	}
+
+	result := make(map[ModuleEdition]UserAuthz)
+
+	for level, rows := range u {
+		for _, row := range rows {
+			key := ModuleEdition{Module: row["module"].(string), Edition: row["edition"].(string)}
+			if result[key] == nil {
+				result[key] = make(UserAuthz)
+			}
+
+			if level != "aggregatedRoles" {
+				delete(row, "variants")
+			}
+
+			result[key][level] = append(result[key][level], row)
+		}
+	}
+
+	return result
+}
+
+// Apply keeps aggregate roles alongside the raw RBAC section and groups
+// only access-level contributions under userAuthz.
+func (u UserAuthz) Apply(doc fields) {
+	if roles := u["aggregatedRoles"]; len(roles) > 0 {
+		doc["aggregatedRoles"] = roles
+	}
+
+	levels := maps.Clone(u)
+	delete(levels, "aggregatedRoles")
+
+	if len(levels) > 0 {
+		doc["userAuthz"] = levels
+	}
+}
 
 func (index roleIndex) resolveInto(u UserAuthz) []fields {
 	aggregated := []fields{}

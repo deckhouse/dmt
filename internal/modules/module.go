@@ -695,12 +695,28 @@ func mapModuleExclusionsAndSettings(linterSettings *pkg.LintersSettings, configS
 }
 
 func NewModule(path string, vals *chartutil.Values, globalSchema *spec.Schema, rootConfig *config.RootConfig, errorList *dmtErrors.LintRuleErrorsList) (*Module, error) {
+	return newLocalModule(path, vals, globalSchema, rootConfig, errorList, false)
+}
+
+// NewMatrixModule uses repeatable generated inputs for the whole matrix,
+// including the first lint target.
+func NewMatrixModule(path string, vals *chartutil.Values, globalSchema *spec.Schema, rootConfig *config.RootConfig, errorList *dmtErrors.LintRuleErrorsList) (*Module, error) {
+	return newLocalModule(path, vals, globalSchema, rootConfig, errorList, true)
+}
+
+func newLocalModule(path string, vals *chartutil.Values, globalSchema *spec.Schema, rootConfig *config.RootConfig, errorList *dmtErrors.LintRuleErrorsList, stable bool) (*Module, error) {
 	module, err := newModuleFromPath(path)
 	if err != nil {
 		return nil, err
 	}
 
-	schemas, err := values.ComposeValuesFromSchemas(module.GetPath(), module.GetName(), globalSchema)
+	var schemas chartutil.Values
+	if stable {
+		schemas, err = values.ComposeMatrixValues(path, module.GetName(), globalSchema, "values.yaml")
+	} else {
+		schemas, err = values.ComposeValuesFromSchemas(path, module.GetName(), globalSchema)
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("compose values for module %q: %w", module.GetName(), err)
 	}

@@ -88,6 +88,7 @@ stringData:
 	out := t.TempDir()
 	args := []string{dir, "-o", out, "--require-coverage", "--matrix-limit", "3"}
 	require.NoError(t, runCommand(t, newInventoryCommand(), args...))
+	require.NoFileExists(t, filepath.Join(out, "inventory/user-authz.json"))
 	require.NoDirExists(t, filepath.Join(out, "rendered"))
 	require.Equal(t, plain, readOutput(t, file))
 	require.NoError(t, runCommand(t, newRenderCommand(), append(args, "--matrix")...))
@@ -96,6 +97,7 @@ stringData:
 		path := filepath.Join(out, "inventory/sample", ed)
 		data := readOutput(t, filepath.Join(path, "inventory.json"))
 		require.NotContains(t, string(data), "never-copy-this")
+		require.NotContains(t, string(data), `"sources":`)
 
 		var report struct {
 			Resources []struct {
@@ -111,14 +113,22 @@ stringData:
 		}
 
 		rendered := filepath.Join(out, "rendered/sample", ed)
-		require.Equal(t, readOutput(t, filepath.Join(path, "coverage.json")), readOutput(t, filepath.Join(rendered, "coverage.json")))
+
+		var inventory struct {
+			Coverage json.RawMessage `json:"coverage"`
+		}
+		require.NoError(t, json.Unmarshal(data, &inventory))
+		require.JSONEq(t, string(readOutput(t, filepath.Join(rendered, "coverage.json"))), string(inventory.Coverage))
+		require.NoFileExists(t, filepath.Join(path, "coverage.json"))
 		require.Equal(t, plain, readOutput(t, filepath.Join(rendered, "default/templates/item.yaml")))
 	}
 
 	require.NoError(t, runCommand(t, newInventoryCommand(), append(args, "--only", "alerts")...))
 	filtered := readOutput(t, filepath.Join(out, "inventory/sample/default/inventory.json"))
 	require.NotContains(t, string(filtered), `"resources"`)
-	require.Contains(t, string(filtered), `"alerts"`)
+	require.NotContains(t, string(filtered), `"alerts"`)
+	require.NoFileExists(t, filepath.Join(out, "inventory/sample/default/coverage.json"))
+	require.NotContains(t, string(readOutput(t, filepath.Join(out, "inventory/index.json"))), `"coverage":`)
 	require.NoFileExists(t, filepath.Join(out, "inventory/user-authz.json"))
 }
 
@@ -137,13 +147,17 @@ metadata:
 	index := string(readOutput(t, filepath.Join(dir, "inventory/index.json")))
 	require.Contains(t, index, `"status": "ok"`)
 	require.Contains(t, index, `"status": "incomplete"`)
+	require.Contains(t, string(readOutput(t, filepath.Join(dir, "inventory/incomplete.json"))), "budget")
 	scenario := filepath.Join(t.TempDir(), "custom.yaml")
 	require.NoError(t, os.WriteFile(scenario, []byte("scenarios:\n- name: bad\n  values:\n    sample:\n      enabled: true\n"), 0600))
 	err := runCommand(t, newInventoryCommand(), dir, "--matrix-limit", "1", "--scenarios", scenario)
 	require.ErrorContains(t, err, "scenario-bad")
 	require.NotContains(t, err.Error(), "sensitive-info")
 	require.Contains(t, string(readOutput(t, filepath.Join(dir, "inventory/index.json"))), "partial")
-	require.NotContains(t, string(readOutput(t, filepath.Join(dir, "inventory/default/coverage.json"))), "sensitive-info")
+	data := string(readOutput(t, filepath.Join(dir, "inventory/default/inventory.json")))
+	require.Contains(t, data, "scenario-bad")
+	require.Contains(t, data, "render failed")
+	require.NotContains(t, data, "sensitive-info")
 	require.NoDirExists(t, filepath.Join(dir, "rendered"))
 }
 
@@ -241,18 +255,26 @@ spec:
 	require.NoError(t, runCommand(t, newInventoryCommand(), append(args, "alerts")...))
 
 	file := filepath.Join(out, "inventory/deckhouse-alerts.json")
-
-	var catalog struct {
-		Alerts []map[string]string `json:"alerts"`
-	}
-	require.NoError(t, json.Unmarshal(readOutput(t, file), &catalog))
-	require.Len(t, catalog.Alerts, 1)
-	require.Equal(t, "templates/item.yaml", catalog.Alerts[0]["sourceFile"])
-	require.Equal(t, "Down", catalog.Alerts[0]["name"])
-	require.Equal(t, "4", catalog.Alerts[0]["severity"])
-	require.Empty(t, catalog.Alerts[0]["edition"])
-	require.NoError(t, runCommand(t, newInventoryCommand(), append(args, "images")...))
 	require.NoFileExists(t, file)
+	require.NoFileExists(t, filepath.Join(out, "inventory/sample/default/coverage.json"))
+	require.NoFileExists(t, filepath.Join(out, "inventory/user-authz.json"))
+
+	for _, ed := range []string{"default", "ee"} {
+		var doc struct {
+			Alerts []map[string]any `json:"alerts"`
+		}
+		require.NoError(t, json.Unmarshal(readOutput(t, filepath.Join(out, "inventory/sample", ed, "inventory.json")), &doc))
+		require.Len(t, doc.Alerts, 1)
+		row := doc.Alerts[0]
+		require.Equal(t, "templates/item.yaml", row["sourceFile"])
+		require.Equal(t, "Down", row["alert"])
+		require.Equal(t, "sample", row["moduleUrl"])
+		require.Equal(t, "4", row["severity"])
+		require.Empty(t, row["edition"])
+	}
+
+	require.NoError(t, runCommand(t, newInventoryCommand(), append(args, "images")...))
+	require.NotContains(t, string(readOutput(t, filepath.Join(out, "inventory/sample/default/inventory.json"))), `"alerts":`)
 }
 
 func TestMatrixRestoresGCOnError(t *testing.T) {
@@ -330,7 +352,13 @@ data:
 	out := t.TempDir()
 	run := func(limit string) string {
 		require.NoError(t, runCommand(t, newInventoryCommand(), dir, "-o", out, "--matrix-limit", limit))
-		return string(readOutput(t, filepath.Join(out, "inventory/sample/default/coverage.json")))
+
+		var doc struct {
+			Coverage json.RawMessage `json:"coverage"`
+		}
+		require.NoError(t, json.Unmarshal(readOutput(t, filepath.Join(out, "inventory/sample/default/inventory.json")), &doc))
+
+		return string(doc.Coverage)
 	}
 
 	var report struct {
@@ -350,4 +378,259 @@ data:
 	require.NotContains(t, run("5"), "projected-cartesian")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "templates/item.yaml"), []byte("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: '{{ now | unixEpoch }}'}\n"), 0600))
 	require.NotContains(t, run("100"), "projected-cartesian")
+}
+
+func TestInventorySharedAccess(t *testing.T) {
+	root, out := t.TempDir(), t.TempDir()
+	for name, role := range map[string]string{
+		"first": `metadata: {name: "user-authz:admin"}
+aggregationRule:
+  clusterRoleSelectors:
+  - matchLabels: {tier: read}`,
+		"second": `metadata: {name: reader, labels: {tier: read}}
+rules: [{apiGroups: [""], resources: [pods], verbs: [list]}]`,
+	} {
+		dir := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "openapi"), 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "openapi/values.yaml"), []byte("type: object\nproperties: {}\n"), 0600))
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "templates"), 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "module.yaml"), []byte("name: "+name+"\nnamespace: d8-test\n"), 0600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "templates/role.yaml"), []byte("apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\n"+role), 0600))
+	}
+
+	base := filepath.Join(out, "inventory")
+
+	oldFiles := []string{"first/default/coverage.json", "user-authz.json", "deckhouse-alerts.json"}
+	for _, file := range oldFiles {
+		path := filepath.Join(base, file)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+		require.NoError(t, os.WriteFile(path, []byte("{}"), 0600))
+	}
+
+	require.NoError(t, runCommand(t, newInventoryCommand(), root, "-o", out, "--only", "rbac", "--matrix-limit", "1"))
+
+	for _, file := range oldFiles {
+		require.NoFileExists(t, filepath.Join(base, file))
+	}
+
+	var report struct {
+		UserAuthz       map[string][]map[string]any `json:"userAuthz"`
+		AggregatedRoles []map[string]any            `json:"aggregatedRoles"`
+	}
+	require.NoError(t, json.Unmarshal(readOutput(t, filepath.Join(base, "first/default/inventory.json")), &report))
+	require.NotContains(t, report.UserAuthz, "aggregatedRoles")
+	require.NotEmpty(t, report.AggregatedRoles)
+	require.NotEmpty(t, report.UserAuthz["Admin"])
+	row := report.UserAuthz["Admin"][0]
+	require.NotContains(t, row, "variants")
+	require.Equal(t, "first", row["module"])
+	require.NotEmpty(t, row["rules"])
+	require.NotContains(t, string(readOutput(t, filepath.Join(base, "second/default/inventory.json"))), `"userAuthz":`)
+}
+
+func TestIncompleteInventoryReport(t *testing.T) {
+	dir := fixture(t, `apiVersion: v1
+kind: ConfigMap
+metadata: {name: sample}
+{{ if .Values.sample.enabled }}
+{{ if eq .Values.sample.message "private-literal" }}{{ fail "private-error" }}{{ end }}
+{{ end }}
+`)
+	out := t.TempDir()
+	run := func(limit string) []byte {
+		require.NoError(t, runCommand(t, newInventoryCommand(), dir, "-o", out, "--matrix-limit", limit))
+		return readOutput(t, filepath.Join(out, "inventory/incomplete.json"))
+	}
+	data := run("1")
+	require.NotContains(t, string(data), "private-")
+
+	var report struct {
+		Entries []struct {
+			Module          string         `json:"module"`
+			Edition         string         `json:"edition"`
+			Strategy        string         `json:"strategy"`
+			MatrixLimit     int            `json:"matrixLimit"`
+			ReasonCounts    map[string]int `json:"reasonCounts"`
+			MissingOutcomes []struct {
+				File      string `json:"file"`
+				Kind      string `json:"kind"`
+				Outcome   string `json:"outcome"`
+				Reason    string `json:"reason"`
+				Line      int    `json:"line"`
+				BlockedBy *struct {
+					Line    int    `json:"line"`
+					Outcome string `json:"outcome"`
+				} `json:"blockedBy"`
+			} `json:"missingOutcomes"`
+		} `json:"entries"`
+	}
+	require.NoError(t, json.Unmarshal(data, &report))
+	require.Len(t, report.Entries, 1)
+	entry := report.Entries[0]
+	require.Equal(t, "sample", entry.Module)
+	require.Equal(t, "default", entry.Edition)
+	require.NotEmpty(t, entry.Strategy)
+	require.Equal(t, 1, entry.MatrixLimit)
+	require.Len(t, entry.MissingOutcomes, 3)
+	first := entry.MissingOutcomes[0]
+	require.Equal(t, "templates/item.yaml", first.File)
+	require.Equal(t, "if", first.Kind)
+	require.Equal(t, "then", first.Outcome)
+	require.Equal(t, 4, first.Line)
+	require.Contains(t, first.Reason, "budget")
+	require.Equal(t, 3, entry.ReasonCounts[first.Reason])
+
+	for _, nested := range entry.MissingOutcomes[1:] {
+		require.NotNil(t, nested.BlockedBy)
+		require.Equal(t, 4, nested.BlockedBy.Line)
+		require.Equal(t, "then", nested.BlockedBy.Outcome)
+	}
+
+	require.Equal(t, data, run("1"))
+	// Never leave stale gaps in a reused output directory.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "templates/item.yaml"), []byte("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: ok}\n"), 0600))
+	require.JSONEq(t, `{"schemaVersion":1,"entries":[]}`, string(run("1")))
+}
+
+func TestIncompleteTargetReasons(t *testing.T) {
+	dir := fixture(t, `apiVersion: v1
+kind: ConfigMap
+metadata: {name: sample}
+{{ if eq .Values.sample.mode "private-target" }}{{ fail "private-failure" }}{{ end }}
+{{ if eq .Values.sample.level "private-forbidden" }}{{ end }}
+{{ if eq (upper .Values.sample.mode) "private-never" }}{{ end }}
+`)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "openapi/values.yaml"), []byte(`type: object
+properties:
+  mode: {type: string, default: standard}
+  level: {type: string, default: normal, enum: [normal]}
+`), 0600))
+	err := runCommand(t, newInventoryCommand(), dir)
+	require.ErrorContains(t, err, "render failed")
+	data := string(readOutput(t, filepath.Join(dir, "inventory/incomplete.json")))
+	require.NotContains(t, data, "private-")
+	require.Contains(t, data, "Rendering the targeted input failed")
+	require.Contains(t, data, "target-0001")
+	require.Contains(t, data, "schema rejected")
+	require.Contains(t, data, "could not construct")
+	require.NotContains(t, string(readOutput(t, filepath.Join(dir, "inventory/default/inventory.json"))), "missingOutcomes")
+}
+
+func TestInventoryAdaptiveVersion(t *testing.T) {
+	dir := fixture(t, `{{ $raw := .Values.global.deckhouseVersion | default "dev" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ if and (regexMatch "^v?[0-9]" $raw) (semverCompare ">=1.79.0" $raw) }}new{{else}}old{{end}}
+`)
+	path := filepath.Join(dir, "inventory/default/inventory.json")
+	require.ErrorContains(t, runCommand(t, newInventoryCommand(), dir, "--matrix-limit", "100", "--require-coverage"), "incomplete branch coverage")
+	require.NotContains(t, string(readOutput(t, path)), "target-adaptive-")
+	require.NoError(t, runCommand(t, newInventoryCommand(), dir, "--require-coverage"))
+	first := readOutput(t, path)
+	require.Contains(t, string(first), "target-adaptive-")
+	require.NoError(t, runCommand(t, newInventoryCommand(), dir, "--require-coverage"))
+	require.JSONEq(t, string(first), string(readOutput(t, path)))
+}
+
+func TestInventoryInternalCRD(t *testing.T) {
+	dir := fixture(t, `{{ range .Values.sample.internal.policies }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ required "missing name" .metadata.name }}
+data:
+  value: {{ required "missing action" .spec.action | quote }}
+{{ end }}`)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "openapi/values.yaml"), []byte(`type: object
+properties:
+  internal:
+    type: object
+    properties:
+      policies:
+        type: array
+        default: []
+        items: {type: object, additionalProperties: true}
+`), 0600))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "crds"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "crds/policy.yaml"), []byte(`kind: CustomResourceDefinition
+spec:
+  names: {plural: policies}
+  versions:
+  - storage: true
+    schema:
+      openAPIV3Schema:
+        properties:
+          spec:
+            type: object
+            required: [action]
+            properties:
+              action: {type: string, enum: [allow, deny]}
+`), 0600))
+	require.NoError(t, runCommand(t, newInventoryCommand(), dir, "--require-coverage"))
+}
+
+func TestInventoryAdaptivePredicates(t *testing.T) {
+	dir := fixture(t, `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: demo
+data:
+  size: '{{ if gt (int .Values.sample.internal.replicas) 200 }}large{{else}}small{{end}}'
+  flag: '{{ if get .Values.sample.internal.flags "ready" }}yes{{else}}no{{end}}'
+`)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "openapi/values.yaml"), []byte(`type: object
+properties:
+  internal:
+    type: object
+    properties:
+      replicas: {type: integer, default: 1}
+      flags:
+        type: object
+        additionalProperties: {type: boolean}
+        x-dmt-default: {ready: false}
+`), 0600))
+	require.NoError(t, runCommand(t, newInventoryCommand(), dir, "--require-coverage"))
+}
+
+func TestInventoryAdaptiveRejection(t *testing.T) {
+	dir := fixture(t, `{{ $raw := .Values.global.deckhouseVersion | default "dev" }}
+{{ if and (regexMatch "^v?[0-9]" $raw) (semverCompare ">1.79.0" $raw) }}{{ fail "sensitive-info" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: demo
+`)
+	require.NoError(t, runCommand(t, newInventoryCommand(), dir))
+	data := string(readOutput(t, filepath.Join(dir, "inventory/default/inventory.json")))
+	require.Contains(t, data, `"rejected": 1`)
+	require.Contains(t, data, `"added": 0`)
+	require.NotContains(t, data, "target-adaptive-")
+	require.NotContains(t, data, "sensitive-info")
+	require.ErrorContains(t, runCommand(t, newInventoryCommand(), dir, "--require-coverage"), "incomplete branch coverage")
+}
+
+func TestInventorySameBranchesDifferentResources(t *testing.T) {
+	dir := fixture(t, `{{ range .Values.sample.policies }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .name }}
+{{ end }}`)
+	scenario := filepath.Join(dir, "scenarios.yaml")
+	require.NoError(t, os.WriteFile(scenario, []byte(`scenarios:
+- name: first
+  values:
+    sample:
+      policies: [{name: policy-a}]
+- name: second
+  values:
+    sample:
+      policies: [{name: policy-b}]
+`), 0600))
+	require.NoError(t, runCommand(t, newInventoryCommand(), dir, "--scenarios", scenario, "--require-coverage"))
+	data := string(readOutput(t, filepath.Join(dir, "inventory/default/inventory.json")))
+	require.Contains(t, data, `"name": "policy-a"`)
+	require.Contains(t, data, `"name": "policy-b"`)
 }

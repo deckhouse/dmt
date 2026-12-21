@@ -109,8 +109,8 @@ func NewContractRule(excludeRules []pkg.KindRuleExclude, m pkg.Module, errorList
 	}
 }
 
-func (r *ContractRule) Check(_ context.Context) {
-	scopes := r.resourceScopes()
+func (r *ContractRule) Check(ctx context.Context) {
+	scopes := r.resourceScopes(ctx)
 
 	// A module.yaml that does not parse is the module linter's finding, and gives none.
 	meta, metaErr := readModuleMetadata(r.module.GetPath())
@@ -379,11 +379,11 @@ func lineageLevels(lineage string, own map[string]bool) []string {
 
 // resourceScopes collects what this run knows about resource scopes: the module's CRDs and the
 // entries of its rbac.yaml. A resource missing from the map is not judged.
-func (r *ContractRule) resourceScopes() rbacyaml.CRDScopes {
+func (r *ContractRule) resourceScopes(ctx context.Context) rbacyaml.CRDScopes {
 	scopes := make(rbacyaml.CRDScopes)
 
 	// A document that does not parse is reported by coverage; the others still give their scope.
-	crds, _ := moduleCRDs(r.module.GetPath())
+	crds := sourceCRDs(ctx, r.module.GetPath())
 	for _, crd := range crds {
 		scopes[crd.Key()] = crd.Scope
 	}
