@@ -194,6 +194,11 @@ func projection(q *gojq.Query, input source) (source, error) {
 			}
 		}
 
+		if result == dataMap && metadataMapKey(suffix.Index) {
+			result = selected
+			continue
+		}
+
 		if result == objectList && (suffix.Iter || numericIndex(suffix.Index)) {
 			result = listEntry
 			continue
@@ -227,7 +232,7 @@ func termSource(t *gojq.Term, input source) (source, error) {
 	case gojq.TermTypeQuery:
 		return projection(t.Query, input)
 	case gojq.TermTypeObject:
-		return objectProjection(t.Object, input, nil)
+		return objectProjection(t.Object, input, nil, false)
 	case gojq.TermTypeArray:
 		return combine(input, t.Array.Query)
 	case gojq.TermTypeString:
@@ -398,6 +403,19 @@ func numericIndex(idx *gojq.Index) bool {
 	return idx != nil && idx.Start != nil && idx.Start.Term != nil && idx.Start.Term.Type == gojq.TermTypeNumber
 }
 
+// Only a single, statically named annotation or label can supply a data key.
+// jqPath alone also accepts iterators, which could select multiple entries.
+func metadataMapKey(idx *gojq.Index) bool {
+	if idx == nil || idx.IsSlice || idx.Start == nil {
+		return false
+	}
+
+	path := jqPath(idx.Start)
+
+	return len(path) == 3 && len(idx.Start.Term.SuffixList) == 2 &&
+		path[0] == "metadata" && (path[1] == "annotations" || path[1] == "labels")
+}
+
 func indexName(idx *gojq.Index) string {
 	if idx == nil {
 		return ""
@@ -510,7 +528,12 @@ func generationCheck(q *gojq.Query, input source) bool {
 	return slices.Equal(a, generation) && slices.Equal(b, observed) || slices.Equal(a, observed) && slices.Equal(b, generation)
 }
 
-func objectProjection(obj *gojq.Object, input source, usage *snapshotUse) (source, error) {
+func plainObject(q *gojq.Query) bool {
+	return q != nil && q.Term != nil && q.Term.Object != nil && len(q.Term.SuffixList) == 0 &&
+		len(q.Patterns) == 0 && len(q.FuncDefs) == 0 && len(q.Imports) == 0
+}
+
+func objectProjection(obj *gojq.Object, input source, usage *snapshotUse, inMetadata bool) (source, error) {
 	result := literal
 
 	for _, kv := range obj.KeyVals {
@@ -529,7 +552,12 @@ func objectProjection(obj *gojq.Object, input source, usage *snapshotUse) (sourc
 		}
 
 		switch {
-		case usage != nil && usage.accepts(name, kv.Val, kv.Key):
+		case usage != nil && !inMetadata && name == "metadata" && plainObject(kv.Val):
+			child, err = objectProjection(kv.Val.Term.Object, input, usage, true)
+		case inMetadata && name == "creationTimestamp" && usage.creationRead && kv.Val != nil && kv.Val.String() == ".metadata.creationTimestamp":
+			usage.stable.creation = true
+			child = selected
+		case usage != nil && !inMetadata && usage.accepts(name, kv.Val, kv.Key):
 			child = selected
 		case kv.Val != nil:
 			child, err = projection(kv.Val, input)

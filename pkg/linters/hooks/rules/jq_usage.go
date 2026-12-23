@@ -17,6 +17,7 @@ limitations under the License.
 package rules
 
 import (
+	"cmp"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -296,6 +297,7 @@ type snapshotUse struct {
 	versions          map[string]bool
 	status            map[string]*statusReads
 	stable            stableInputs
+	creationRead      bool
 	aliases           map[types.Object]string
 	fixed             map[string]bool
 	analysis          *hookAnalysis
@@ -307,6 +309,12 @@ type snapshotUse struct {
 	whole             map[string]bool
 	counted, consumed bool
 	review            []string
+}
+
+// An unavailable import still identifies a decoded snapshot. Keep tracking its
+// origin through local helpers even when its fields cannot be resolved.
+func (a *hookAnalysis) snapshotType(expr ast.Expr) types.Type {
+	return cmp.Or[types.Type](a.info.TypeOf(expr), types.Typ[types.Invalid])
 }
 
 func (u *snapshotUse) source(e ast.Expr) (bool, types.Type) {
@@ -337,7 +345,7 @@ func (u *snapshotUse) source(e ast.Expr) (bool, types.Type) {
 
 		if f, ok := x.Fun.(*ast.IndexExpr); ok && method(f.X) == "UnmarshalToStruct" && len(x.Args) == 2 && method(x.Args[0]) == "Snapshots" {
 			if key, _ := a.str(x.Args[1]); key == u.name {
-				return false, a.info.TypeOf(f.Index)
+				return false, a.snapshotType(f.Index)
 			}
 		}
 	}
@@ -387,7 +395,7 @@ func (u *snapshotUse) visit(n ast.Node) {
 				if raw, _ := u.source(call.Args[0]); raw {
 					u.consumed = true
 					if id, ok := x.Key.(*ast.Ident); ok && a.info.ObjectOf(id) != nil {
-						u.decoded[a.info.ObjectOf(id)] = a.info.TypeOf(f.Index)
+						u.decoded[a.info.ObjectOf(id)] = a.snapshotType(f.Index)
 					}
 				}
 
@@ -455,6 +463,10 @@ func (u *snapshotUse) visit(n ast.Node) {
 
 		if sel, ok := x.Fun.(*ast.SelectorExpr); ok {
 			if _, typ := u.source(sel.X); typ != nil {
+				if sel.Sel.Name == "GetCreationTimestamp" && len(x.Args) == 0 {
+					u.creationRead = true
+				}
+
 				u.escaped = true
 			}
 
@@ -507,6 +519,17 @@ func (u *snapshotUse) visit(n ast.Node) {
 	case *ast.SelectorExpr:
 		if u.writes[x] {
 			return
+		}
+
+		if x.Sel.Name == "CreationTimestamp" {
+			receiver := x.X
+			if meta, ok := receiver.(*ast.SelectorExpr); ok && meta.Sel.Name == "ObjectMeta" {
+				receiver = meta.X
+			}
+
+			if _, typ := u.source(receiver); typ != nil {
+				u.creationRead = true
+			}
 		}
 
 		if status := u.statusValue(x.X); status != nil {
@@ -569,6 +592,11 @@ func (u *snapshotUse) useWhole(e ast.Expr) {
 	if sel, ok := unref(e).(*ast.SelectorExpr); ok {
 		if _, typ := u.source(sel.X); typ != nil {
 			key := jsonField(typ, sel.Sel.Name)
+			// Offline analysis may lack the imported Secret or ConfigMap type.
+			if key == "" && sel.Sel.Name == "Data" && typ.Underlying() == types.Typ[types.Invalid] {
+				key = "data"
+			}
+
 			if key != "" {
 				u.whole[key] = true
 			}
@@ -598,12 +626,12 @@ func (u *snapshotUse) project(q *gojq.Query, input source) (source, error) {
 		return projection(q, input)
 	}
 
-	if t := q.Term; t != nil && t.Object != nil && len(t.SuffixList) == 0 {
-		if len(t.Object.KeyVals) == 0 && u.counted && !u.consumed {
+	if plainObject(q) {
+		if len(q.Term.Object.KeyVals) == 0 && u.counted && !u.consumed {
 			return selected, nil
 		}
 
-		return objectProjection(t.Object, input, u)
+		return objectProjection(q.Term.Object, input, u, false)
 	}
 
 	if u.accepts("", q, "") {

@@ -127,6 +127,14 @@ func TestProjectionScope(t *testing.T) {
 		{"Node", ".status", false}, {"Node", ".status[]", false}, {"Node", ".metadata.managedFields", true},
 		{"Secret", `.data["tls.crt"]`, true}, {"Secret", `.data | .token`, true},
 		{"Secret", `{data:.data}`, false}, {"Secret", `.data[]`, false}, {"Secret", `.data[.metadata.name]`, false},
+		{"Secret", `{config:.data[.metadata.annotations["example.org/cluster"]]}`, true},
+		{"ConfigMap", `.data[.metadata.labels.region]`, true},
+		{"Secret", `.data[.metadata.annotations[]]`, false},
+		{"Secret", `.data[.metadata.annotations.cluster[]]`, false},
+		{"Secret", `.data[.metadata.annotations[.metadata.name]]`, false},
+		{"Secret", `.data[.metadata.annotations.cluster:]`, false},
+		{"Secret", `.data[.metadata.annotations.cluster, .metadata.labels.region]`, false},
+		{"Secret", `.data[.metadata.resourceVersion]`, false},
 		{"Secret", `(.data // {}) | with_entries(select(.key | IN("username","password")))`, true},
 		{"Secret", `(.data // {}) | with_entries(select(.key=="username"))`, true},
 		{"Secret", `(.data // {}) | with_entries(select(.key!="username"))`, false},
@@ -670,5 +678,52 @@ func Run(input *sdk.HookInput){
 			require.Len(t, errs.GetErrors(), 1)
 			require.Equal(t, pkg.Error, errs.GetErrors()[0].Level)
 		}
+	}
+}
+
+func TestKubernetesSnapshotHelpers(t *testing.T) {
+	const source = `package hooks
+import sdk "github.com/deckhouse/module-sdk/pkg"
+import "github.com/deckhouse/module-sdk/pkg/registry"
+import patch "github.com/deckhouse/module-sdk/pkg/object-patch"
+import v1 "k8s.io/api/core/v1"
+func inspect(obj v1.Secret) {
+ var other v1.Secret
+ BODY
+}
+var _=registry.RegisterFunc(&sdk.HookConfig{Kubernetes:[]sdk.KubernetesConfig{
+ {Kind:"Secret",Name:"items",JqFilter:FILTER,NameSelector:&sdk.NameSelector{MatchNames:[]string{"remote"}}},
+}},func(input *sdk.HookInput){
+ for row,err:=range patch.SnapshotIter[v1.Secret](input.Snapshots.Get("items")){
+  if err==nil { inspect(row) }
+ }
+})
+`
+
+	const created = `{metadata:{name:.metadata.name,creationTimestamp:.metadata.creationTimestamp}}`
+	for _, tc := range []struct {
+		filter, body string
+		valid        bool
+	}{
+		{created, "println(obj.GetCreationTimestamp())", true},
+		{created, "println(obj.CreationTimestamp)", true},
+		{created, "println(obj.ObjectMeta.CreationTimestamp)", true},
+		{created, "println(other.GetCreationTimestamp())", false},
+		{created, "obj.CreationTimestamp=other.CreationTimestamp", false},
+		{`{metadata:{creationTimestamp:.metadata.creationTimestamp,bad:.metadata.deletionTimestamp}}`, "println(obj.GetCreationTimestamp())", false},
+		{`{metadata:{creationTimestamp:.metadata.creationTimestamp,bad:.metadata.resourceVersion}}`, "println(obj.GetCreationTimestamp())", false},
+		{`{metadata:{creationTimestamp:.metadata.creationTimestamp,bad:.data}}`, "println(obj.GetCreationTimestamp())", false},
+		{`{data:(.data // {})}`, `key:=obj.GetAnnotations()["example.org/cluster"]; println(obj.Data[key])`, true},
+		{`{data:.data}`, `println(obj.Data["fixed"])`, false},
+		{`{data:.data}`, `println(other.Data[obj.GetName()])`, false},
+	} {
+		t.Run(tc.filter+tc.body, func(t *testing.T) {
+			rows := runHookSource(t, strings.NewReplacer("FILTER", "`"+tc.filter+"`", "BODY", tc.body).Replace(source))
+			if tc.valid {
+				require.Empty(t, rows)
+			} else {
+				require.NotEmpty(t, rows)
+			}
+		})
 	}
 }

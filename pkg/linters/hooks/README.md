@@ -49,7 +49,7 @@ The table describes the filter result. DMT checks the subscription scope separat
 | `{}` | Conditional | Use for a count or existence check with `len(input.Snapshots.Get(name))`. Decoding the same snapshot requires a meaningful projection. |
 | `.spec` | Allowed except on Node | DMT can suggest individual fields when the handler reads only a subset. For Node, select paths such as `.spec.taints`. |
 | `.status` | Conditional | A complete status requires a resolvable Go struct and reads of every exported top-level JSON field. Otherwise select individual paths. |
-| `.data`, `.parameters` | Conditional | Select fixed keys. A full map can be justified by iteration, dynamic keys, counting entries, copying or serialization. |
+| `.data`, `.parameters` | Conditional | Select fixed keys. For `.data`, a named annotation or label can also supply the key. A full map can be justified by iteration, dynamic keys, counting entries, copying or serialization. |
 | `.metadata.name`, `.metadata.namespace`, `.metadata.labels`, `.metadata.annotations`, `.metadata.finalizers` | Allowed with Node restrictions | All Node labels produce a warning. Node annotations require specific keys. |
 | `.metadata.managedFields` | Allowed | The array may contain timestamps. Explicit extraction of `.metadata.managedFields[].time` fails. |
 | `.metadata.ownerReferences`, `.webhooks`, `.subjects` | Conditional | Select fields of individual entries or compute the list length. |
@@ -98,6 +98,17 @@ If the hook only needs the names of Secret keys, omit the values entirely.
 ```jq
 {keys: ((.data // {}) | keys)}
 ```
+
+If a Secret stores a kubeconfig under the cluster ID recorded in an annotation,
+select just that entry. This assumes the annotation is present.
+
+```jq
+{kubeconfig: .data[.metadata.annotations["networking.istio.io/cluster"]]}
+```
+
+Handlers that decode a Kubernetes Secret and look up `secret.Data[clusterID]`
+in Go can retain `{data: .data}`. DMT follows the snapshot into local helpers
+even when the Kubernetes package is unavailable during offline analysis.
 
 A hook may check `secret.Data["cni"]` and then call `yaml.Marshal(secret.Data)`.
 The second operation consumes the whole map. Keep `{data: .data}` when the
@@ -159,6 +170,11 @@ DMT checks the local Go type. The cluster schema can contain additional fields.
 `{created: .metadata.creationTimestamp}` to enforce a minimum age. Read
 `Created` in the handler and calculate age there. Using `now` in the filter
 would let the result change independently of the object.
+
+When decoding a Kubernetes object, keep its metadata structure with
+`{metadata: {creationTimestamp: .metadata.creationTimestamp}}`. DMT recognizes
+`obj.GetCreationTimestamp()`, `obj.CreationTimestamp` and
+`obj.ObjectMeta.CreationTimestamp` on the decoded snapshot.
 
 For a Secret cleanup hook, keep `uid` and `version` if they protect against
 deleting a replacement or a modified object. Given a snapshot decoded from
