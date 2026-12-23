@@ -2,6 +2,6 @@ groups:
   - name: "0"
     channels:
       - name: alpha
-        version: 0.2.17
+        version: 0.2.18
       - name: stable
-        version: 0.2.17
+        version: 0.2.18
