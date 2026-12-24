@@ -58,14 +58,14 @@ func (o *OpenAPI) Lint(ctx context.Context) {
 // later without touching the rules themselves.
 //
 // Each rule now owns its own file discovery: enum and high-availability walk
-// openapi/ plus crds/, keys and deckhouse-crds only crds/, and bilingual only
+// openapi/ plus crds/, keys and CRD rules only crds/, and bilingual only
 // the top level of crds/.
 func (o *OpenAPI) rules() []pkg.Rule {
 	m := o.module
 	cfg := o.cfg
 	errorList := o.ErrorList.WithModule(m.GetName())
 
-	// The enum/ha/keys/deckhouse-crds rules have no real per-rule level:
+	// The enum/ha/keys and CRD rules have no real per-rule level:
 	// mapSimpleLinterRules fills them from the linter impact New already applied,
 	// so scoping by them would be a no-op. The last three do carry one.
 	return []pkg.Rule{
@@ -73,6 +73,7 @@ func (o *OpenAPI) rules() []pkg.Rule {
 		rules.NewHARule(cfg, m, errorList),
 		rules.NewKeysRule(cfg, m, errorList),
 		rules.NewDeckhouseCRDsRule(cfg, m, errorList),
+		rules.NewClusterCRDAllCategoryRule(cfg, m, errorList),
 		rules.NewBilingualRule(cfg, m, errorList.WithMaxLevel(cfg.Rules.BilingualRule.GetLevel())),
 		// x-deckhouse-validations / x-kubernetes-validations CEL blocks. Scoped to
 		// openapi/ only, inside the rule: in crds/, x-kubernetes-validations is a

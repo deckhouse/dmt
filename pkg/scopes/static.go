@@ -124,6 +124,7 @@ var staticRules = map[string]set.Set{
 	openapi.ID: set.New(
 		openapirules.BilingualRuleName,
 		openapirules.CRDsRuleName,
+		openapirules.ClusterCRDAllCategoryRuleName,
 		openapirules.DeckhouseValidationsRuleName,
 		openapirules.DocRuYAMLRuleName,
 		openapirules.EnumRuleName,

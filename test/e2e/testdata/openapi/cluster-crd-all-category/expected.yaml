@@ -1,0 +1,7 @@
+description: Cluster-scoped CRDs must not appear in kubectl get all.
+module: module
+expect:
+  - linter: openapi
+    rule: cluster-crd-all-category
+    level: warn
+    textContains: 'Remove "all" from spec.names.categories'

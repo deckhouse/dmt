@@ -14,6 +14,7 @@ Proper OpenAPI schema validation is critical for module configuration, ensuring 
 | [high-availability](#high-availability) | Validates highAvailability field has no default value | ✅ | enabled |
 | [keys](#keys) | Validates property names don't use banned names | ✅ | enabled |
 | [deckhouse-crds](#deckhouse-crds) | Validates Deckhouse CRD structure and metadata | ✅ | enabled |
+| [cluster-crd-all-category](#cluster-crd-all-category) | Warns when a cluster-scoped CRD uses the `all` category | ✅ | enabled |
 | [bilingual](#bilingual) | Validates translation files (`doc-ru-`) exist for OpenAPI and CRD files | ✅ | enabled |
 | [doc-ru-yaml](#doc-ru-yaml) | Validates that `doc-ru-` translation files are syntactically valid YAML | ✅ | enabled |
 | [deckhouse-validations](#deckhouse-validations) | Validates `x-deckhouse-validations` CEL blocks and flags misplaced `x-kubernetes-validations` in `openapi/` schemas | ✅ | enabled |
@@ -604,6 +605,17 @@ linters-settings:
 ```
 
 **Note:** Only CRDs with `deckhouse.io` in their name are validated by this rule. Third-party CRDs are automatically skipped.
+
+### cluster-crd-all-category
+
+The rule warns when a CRD in `crds/` has `spec.scope: Cluster` and lists `all` in
+`spec.names.categories`. This category makes `kubectl get all` request cluster-wide
+resources even when the user selects a namespace.
+
+Remove only `all` from the list. If it was the only category, remove the
+`categories` field. Namespaced CRDs may keep `all`.
+
+The check covers all API groups and respects the `crd-names` exclusions.
 
 ### bilingual
 
