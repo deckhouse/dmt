@@ -44,6 +44,7 @@ type Module struct {
 	Path, Name, DeckhouseRoot string
 	Editions                  []Edition
 	Global                    *spec.Schema
+	GlobalProfiles            []Scenario
 }
 
 type Edition struct{ Name, ValuesFile string }

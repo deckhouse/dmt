@@ -189,7 +189,15 @@ func run(ctx context.Context, dir, output string, opts renderpipeline.Options, o
 		}
 
 		var target string
+
 		if combined {
+			profiles, err := renderpipeline.LoadGlobalProfiles(m.Path)
+			if err != nil {
+				return fmt.Errorf("load global profiles: %w", err)
+			}
+
+			m.GlobalProfiles = profiles
+
 			target = filepath.Join(m.Path, rendercmd.RenderedDirName)
 			if rendered != "" {
 				target = filepath.Join(rendered, m.Name)

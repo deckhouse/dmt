@@ -37,6 +37,8 @@ type FixNote string
 func (n FixNote) Error() string { return string(n) }
 
 type lintRuleError struct {
+	globalProfile string
+
 	LinterID    string
 	ModuleID    string
 	RuleID      string
@@ -97,6 +99,8 @@ func (s *errStorage) add(err *lintRuleError) {
 type LintRuleErrorsList struct {
 	storage *errStorage
 
+	globalProfile string
+
 	linterID   string
 	moduleID   string
 	ruleID     string
@@ -129,6 +133,13 @@ func (l *LintRuleErrorsList) copy() *LintRuleErrorsList {
 	t := *l
 
 	return &t
+}
+
+func (l *LintRuleErrorsList) WithGlobalProfile(name string) *LintRuleErrorsList {
+	t := l.copy()
+	t.globalProfile = name
+
+	return t
 }
 
 // WithWarningsOnly caps errors on this branch of the collector, even when a
@@ -235,6 +246,8 @@ func (l *LintRuleErrorsList) add(str string, level pkg.Level) *LintRuleErrorsLis
 	}
 
 	e := lintRuleError{
+		globalProfile: l.globalProfile,
+
 		LinterID:    strings.ToLower(l.linterID),
 		ModuleID:    l.moduleID,
 		RuleID:      l.ruleID,
@@ -326,7 +339,14 @@ func remapErrorsToLinterErrors(errs ...lintRuleError) []pkg.LinterError {
 }
 
 func remapErrorToLinterError(err *lintRuleError) *pkg.LinterError {
+	var profiles []string
+	if err.globalProfile != "" {
+		profiles = []string{err.globalProfile}
+	}
+
 	return &pkg.LinterError{
+		GlobalProfiles: profiles,
+
 		LinterID:    err.LinterID,
 		ModuleID:    err.ModuleID,
 		RuleID:      err.RuleID,

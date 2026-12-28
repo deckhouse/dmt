@@ -104,6 +104,7 @@ func LoadScenarios(path string) ([]Scenario, error) {
 
 // Variant is an independent render input. IDs never contain override values.
 type Variant struct {
+	GlobalProfile    string
 	OmitDefaultAPIs  bool
 	WebInterfaces    map[string]string
 	ID               string
@@ -130,6 +131,7 @@ func Plan(modulePath, moduleName, edition, valuesFile string, base chartutil.Val
 // An ordinary inventory sweep keeps the original schema. The separate
 // projected inventory planner publishes its own witness IDs.
 type planHooks struct {
+	globals      []Scenario
 	lint         bool
 	targets      targetTrace
 	adaptive     *adaptivePlan
@@ -201,6 +203,12 @@ func plan(modulePath, moduleName, edition, valuesFile string, base chartutil.Val
 
 				if !yield(Scenario{}.apply(base, input.Overrides, id)) {
 					return
+				}
+
+				for _, p := range hooks.globals {
+					if !yield(p.globalVariant(base, input.Overrides, id)) {
+						return
+					}
 				}
 			}
 
@@ -287,6 +295,20 @@ func plan(modulePath, moduleName, edition, valuesFile string, base chartutil.Val
 
 			if hooks.warmProfile && flush != nil {
 				flush()
+			}
+		}
+
+		// User profiles get their own schema sweep outside the automatic budget.
+		// Run them before enabling caches that assume fixed global values.
+		for _, p := range hooks.globals {
+			if !yield(p.globalVariant(base, nil, "default")) {
+				return
+			}
+
+			for n, overrides := range sweep(limit - 1) {
+				if !yield(p.globalVariant(base, overrides(), fmt.Sprintf("matrix-%04d", n))) {
+					return
+				}
 			}
 		}
 

@@ -53,8 +53,9 @@ type Options struct {
 }
 
 type Attempt struct {
-	ID    string `json:"id"`
-	Error string `json:"error,omitempty"`
+	GlobalProfile string `json:"-"`
+	ID            string `json:"id"`
+	Error         string `json:"error,omitempty"`
 }
 
 type Report struct {
@@ -70,6 +71,7 @@ type Report struct {
 }
 
 type Result struct {
+	GlobalProfile string
 	ID, ChartPath string
 	Objects       []render.Object
 	Images        render.ImageIndex
@@ -217,7 +219,7 @@ func (m Module) run(ctx context.Context, ed Edition, opts Options, mode outputMo
 			candidate := pending[i]
 			id := candidate.ID
 
-			a := Attempt{ID: id}
+			a := Attempt{ID: id, GlobalProfile: candidate.GlobalProfile}
 
 			if candidate.source != "" {
 				opts.ReuseInventory(id, candidate.source)
@@ -275,7 +277,7 @@ func (m Module) run(ctx context.Context, ed Edition, opts Options, mode outputMo
 		active = 0
 	}
 
-	hooks := planHooks{reused: result.Reused, flush: flush, lint: opts.LintBase != nil}
+	hooks := planHooks{globals: m.GlobalProfiles, reused: result.Reused, flush: flush, lint: opts.LintBase != nil}
 	if mode == inventoryObjects || hooks.lint {
 		hooks.targets = make(targetTrace)
 		if opts.Adaptive {
@@ -297,7 +299,7 @@ func (m Module) run(ctx context.Context, ed Edition, opts Options, mode outputMo
 		}
 	}
 
-	if source := cache.InventorySource(); mode == inventoryObjects && source != nil && opts.ReuseInventory != nil && tracker != nil && len(opts.Scenarios) == 0 {
+	if source := cache.InventorySource(); mode == inventoryObjects && source != nil && opts.ReuseInventory != nil && tracker != nil && len(opts.Scenarios) == 0 && len(m.GlobalProfiles) == 0 {
 		replay = newInventoryReplay(source, values.ModuleCamelName(m.Name), stream)
 		hooks.unused = replay.observeAxes
 		hooks.profile = replay.profile
@@ -488,7 +490,7 @@ func (r matrixRenderer) execute(ctx context.Context, v Variant, selected *render
 	}
 
 	j := renderedVariant{result: Result{
-		ID: v.ID, ChartPath: r.chart, Images: images, WebInterfaces: v.WebInterfaces,
+		ID: v.ID, GlobalProfile: v.GlobalProfile, ChartPath: r.chart, Images: images, WebInterfaces: v.WebInterfaces,
 		Values: v.Values, APIVersions: apis,
 	}}
 

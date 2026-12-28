@@ -36,6 +36,22 @@ Values are generated from each module's OpenAPI schemas, the same way `dmt` gene
 
 Global values are taken from the surrounding Deckhouse repository root when one is found above the module (a directory that ships `global-hooks/openapi/config-values.yaml` and `global-hooks/openapi/values.yaml` alongside a `modules/` directory). Otherwise, the embedded defaults are used.
 
+## Module-local global profiles
+
+For modules with [global profiles](../../README.md#module-local-global-profiles)
+in `.dmt/global-values/`, each edition gets a `default` render plus one
+render per profile. For example, adding `.dmt/global-values/minimal.yaml`
+to a single-edition module produces these directories.
+
+```text
+rendered/default/default/templates/
+rendered/default/minimal/templates/
+```
+
+With `--matrix`, profile variants use IDs such as `default-global-minimal`
+and `matrix-0001-global-minimal` alongside the existing variants.
+Without profiles, the usual output layout below stays unchanged.
+
 ## Editions
 
 When a module ships edition-specific values schemas following the `openapi/values_<edition>.yaml` convention, the output is split per edition. The base `openapi/values.yaml` is always rendered as the `default` edition.

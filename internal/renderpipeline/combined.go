@@ -78,7 +78,7 @@ func (s *manifestStream) start(ctx context.Context, m Module, ed Edition, opts O
 	}
 
 	s.report.Reused = map[string]string{}
-	hooks := planHooks{reused: s.report.Reused, reuseWeb: plain.CanReuseWebProfile(), unused: func(paths [][]string) [][]string {
+	hooks := planHooks{globals: m.GlobalProfiles, reused: s.report.Reused, reuseWeb: plain.CanReuseWebProfile(), unused: func(paths [][]string) [][]string {
 		s.report.ExcludedAxes = plain.UnusedAxes(values.ModuleCamelName(m.Name), paths)
 		return s.report.ExcludedAxes
 	}}

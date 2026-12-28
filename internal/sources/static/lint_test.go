@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chartutil"
 
+	"github.com/deckhouse/dmt/internal/flags"
 	"github.com/deckhouse/dmt/internal/manager"
+	"github.com/deckhouse/dmt/pkg/config"
 	"github.com/deckhouse/dmt/pkg/errors"
 )
 
@@ -74,4 +76,67 @@ func TestMergeValuesWithoutOverridesSharesTheBase(t *testing.T) {
 
 	assert.Equal(t, base, mergeValues(base, nil))
 	assert.Nil(t, mergeValues(nil, nil))
+}
+
+func TestLocalGlobalProfiles(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"module.yaml":                "name: demo\nnamespace: demo\n",
+		"openapi/config-values.yaml": "type: object\n",
+		"openapi/values.yaml":        "type: object\nproperties:\n  enabled: {type: boolean, default: false}\n",
+		"templates/item.yaml": `{{ if .Values.global.broken }}{{ fail "broken" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: demo}
+data:
+  enabled: "{{ .Values.demo.enabled }}"
+`,
+		".dmt/global-values/bad.yaml":   "global: {broken: true}",
+		".dmt/global-values/empty.yaml": "global: {enabledModules: []}",
+		".dmt/global-values/other.yml":  "global: {test: true}",
+		"override.yaml":                 "global: {enabledModules: [foo]}",
+	} {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+		require.NoError(t, os.WriteFile(path, []byte(body), 0600))
+	}
+
+	cfg, err := config.NewDefaultRootConfig(dir)
+	require.NoError(t, err)
+
+	old := flags.ValuesFile
+
+	t.Cleanup(func() { flags.ValuesFile = old })
+
+	flags.ValuesFile = filepath.Join(dir, "override.yaml")
+
+	for _, matrix := range []bool{false, true} {
+		list := errors.NewLintRuleErrorsList()
+		seen := map[string]int{}
+		err := NewSource(dir, WithMatrix(matrix, 3)).Targets(t.Context(), cfg, list, func(target manager.Target) bool {
+			defer target.Module.Release()
+
+			seen[target.GlobalProfile]++
+
+			global := target.Module.GetValues()["global"].(map[string]any)
+			if target.GlobalProfile == "empty" {
+				require.Empty(t, global["enabledModules"])
+			} else {
+				require.Equal(t, []any{"foo"}, global["enabledModules"])
+			}
+
+			return true
+		})
+		require.NoError(t, err)
+		require.NotEmpty(t, list.GetErrors())
+		require.Equal(t, []string{"bad"}, list.GetErrors()[0].GlobalProfiles)
+		require.Equal(t, 1, seen["default"])
+		require.Equal(t, seen["empty"], seen["other"])
+
+		if matrix {
+			require.Greater(t, seen["empty"], 1)
+		} else {
+			require.Equal(t, 1, seen["empty"])
+		}
+	}
 }

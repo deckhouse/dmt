@@ -37,6 +37,7 @@ import (
 	"github.com/deckhouse/dmt/internal/moduleloader"
 	"github.com/deckhouse/dmt/internal/modules"
 	"github.com/deckhouse/dmt/internal/modules/values"
+	"github.com/deckhouse/dmt/internal/renderpipeline"
 	"github.com/deckhouse/dmt/pkg/config"
 	"github.com/deckhouse/dmt/pkg/errors"
 	"github.com/deckhouse/dmt/pkg/scopes"
@@ -168,14 +169,37 @@ func (s *Source) push(
 	yield func(manager.Target) bool,
 ) bool {
 	moduleName := filepath.Base(path)
-	if s.matrix && fsutils.IsDir(filepath.Join(path, "templates")) {
-		mdl := s.render(path, moduleName, variant{}, vals, globalValues, cfg, errorList)
+
+	profiles, err := renderpipeline.LoadGlobalProfiles(path)
+	if err != nil {
+		errorList.WithModule(moduleName).WithFilePath(path).Error(err.Error())
+		return true
+	}
+
+	if (s.matrix || len(profiles) > 0) && fsutils.IsDir(filepath.Join(path, "templates")) {
+		name := ""
+		baseList := errorList
+
+		if len(profiles) > 0 {
+			name = "default"
+			baseList = errorList.WithGlobalProfile(name)
+		}
+
+		mdl := s.render(path, moduleName, variant{}, vals, globalValues, cfg, baseList)
 		if mdl != nil {
-			if !yield(manager.Target{Module: mdl, Scope: scopes.Static, ModuleID: path, Variant: true}) {
+			if !yield(manager.Target{Module: mdl, Scope: scopes.Static, ModuleID: path, Variant: true, GlobalProfile: name}) {
 				return false
 			}
 
-			return s.lintMatrix(ctx, mdl, errorList, yield)
+			if s.matrix {
+				return s.lintMatrix(ctx, mdl, profiles, errorList, yield)
+			}
+
+			return lintProfiles(ctx, mdl, profiles, errorList, yield)
+		}
+
+		if len(profiles) > 0 {
+			return true
 		}
 	}
 
@@ -200,6 +224,40 @@ func (s *Source) push(
 	})
 
 	return running
+}
+
+// lintProfiles reuses the default module's metadata and generated values.
+// Only checks that depend on the rendered resources need to run again.
+func lintProfiles(ctx context.Context, base *modules.Module, profiles []renderpipeline.Scenario, list *errors.LintRuleErrorsList, yield func(manager.Target) bool) bool {
+	for _, profile := range profiles {
+		if ctx.Err() != nil {
+			return false
+		}
+
+		vals := profile.ApplyValues(base.GetValues())
+		findings := list.WithGlobalProfile(profile.Name).WithModule(base.GetName())
+
+		objects, err := base.RenderObjects(ctx, vals, true)
+		if err != nil {
+			findings.WithValue(err.Error()).Error("cannot render global profile")
+			continue
+		}
+
+		variant, err := base.RenderedVariant(vals, objects, findings)
+		if err != nil {
+			findings.WithValue(err.Error()).Error("cannot build global profile")
+			continue
+		}
+
+		if !yield(manager.Target{
+			Module: variant, Scope: scopes.Static, ModuleID: base.GetPath(),
+			Variant: true, StrictVariant: true, GlobalProfile: profile.Name,
+		}) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // variant is one render of a module: the value overrides that select which template

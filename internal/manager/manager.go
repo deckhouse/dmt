@@ -68,8 +68,9 @@ func generateDocumentationURL(linterID, ruleID string) string {
 // pair rather than a module because a remote run reads one module from two images and
 // lints each in its own scope.
 type Target struct {
-	Module *modules.Module
-	Scope  scopes.Scope
+	GlobalProfile string
+	Module        *modules.Module
+	Scope         scopes.Scope
 	// ModuleID is what the source calls one module. Targets sharing it count as one
 	// module in the summary, which is how a remote run reports the two images it read
 	// as the single module they are. It is not the module's name: a tree can hold two
@@ -302,11 +303,16 @@ func (m *Manager) Close() {
 
 // errorsFor decorates the shared error list for one target.
 func (m *Manager) errorsFor(t Target) *errors.LintRuleErrorsList {
-	if t.ObjectID == "" {
-		return m.errors
+	list := m.errors
+	if t.GlobalProfile != "" {
+		list = list.WithGlobalProfile(t.GlobalProfile)
 	}
 
-	return m.errors.WithObjectID(t.ObjectID)
+	if t.ObjectID != "" {
+		list = list.WithObjectID(t.ObjectID)
+	}
+
+	return list
 }
 
 // moduleCount counts modules, not targets: a remote run reads one module from two
@@ -426,6 +432,10 @@ func printResult(errs []pkg.LinterError) {
 		// body
 		fmt.Fprintf(w, "\t%s\t\t%s\n", "Message:", color.New(msgColor).SprintfFunc()(prepareString(err.Text)))
 
+		if len(err.GlobalProfiles) > 0 {
+			fmt.Fprintf(w, "\t%s\t\t%s\n", "Global profiles:", strings.Join(err.GlobalProfiles, ", "))
+		}
+
 		fmt.Fprintf(w, "\t%s\t\t%s\n", "Module:", err.ModuleID)
 
 		if err.ObjectID != "" && err.ObjectID != err.ModuleID {
@@ -509,7 +519,7 @@ func (m *Manager) GetErrors() []pkg.LinterError {
 // the same resource is linted under many value combinations, so a finding that is
 // not specific to one of them would otherwise be reported once per combination.
 func dedupeErrors(errs []pkg.LinterError) []pkg.LinterError {
-	seen := make(map[string]struct{}, len(errs))
+	seen := make(map[string]int, len(errs))
 	out := make([]pkg.LinterError, 0, len(errs))
 
 	for i := range errs {
@@ -519,11 +529,18 @@ func dedupeErrors(errs []pkg.LinterError) []pkg.LinterError {
 			e.Level.String(), e.FilePath, strconv.Itoa(e.LineNumber), e.Text,
 		}, "\x00")
 
-		if _, dup := seen[key]; dup {
+		if idx, dup := seen[key]; dup {
+			for _, name := range e.GlobalProfiles {
+				if !slices.Contains(out[idx].GlobalProfiles, name) {
+					out[idx].GlobalProfiles = append(out[idx].GlobalProfiles, name)
+					slices.Sort(out[idx].GlobalProfiles)
+				}
+			}
+
 			continue
 		}
 
-		seen[key] = struct{}{}
+		seen[key] = len(out)
 
 		out = append(out, e)
 	}

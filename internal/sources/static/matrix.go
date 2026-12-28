@@ -57,21 +57,28 @@ func renderKey(objects []render.Object) ([sha256.Size]byte, bool) {
 	return key, true
 }
 
-func (s *Source) lintMatrix(ctx context.Context, base *modules.Module, list *errors.LintRuleErrorsList, yield func(manager.Target) bool) bool {
+func (s *Source) lintMatrix(ctx context.Context, base *modules.Module, profiles []renderpipeline.Scenario, list *errors.LintRuleErrorsList, yield func(manager.Target) bool) bool {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	m := renderpipeline.Module{Path: base.GetPath(), Name: base.GetName()}
+	m := renderpipeline.Module{Path: base.GetPath(), Name: base.GetName(), GlobalProfiles: profiles}
 
 	opts := renderpipeline.Options{Limit: s.matrixLimit, Adaptive: !s.fixedLimit, LintBase: base.GetValues()}
 	if opts.Limit <= 0 {
 		opts.Limit = flags.DefaultMatrixLimit
 	}
 
-	seen := map[[sha256.Size]byte]bool{}
+	type renderIdentity struct {
+		profile string
+		hash    [sha256.Size]byte
+	}
+
+	seen := map[renderIdentity]bool{}
 
 	report, err := m.Run(ctx, renderpipeline.Edition{Name: "default", ValuesFile: "values.yaml"}, opts, func(result renderpipeline.Result) error {
-		key, ok := renderKey(result.Objects)
+		hash, ok := renderKey(result.Objects)
+
+		key := renderIdentity{result.GlobalProfile, hash}
 		if ok {
 			if seen[key] {
 				return nil
@@ -84,12 +91,12 @@ func (s *Source) lintMatrix(ctx context.Context, base *modules.Module, list *err
 			return nil
 		}
 
-		mdl, e := base.RenderedVariant(result.Values, result.Objects, list)
+		mdl, e := base.RenderedVariant(result.Values, result.Objects, list.WithGlobalProfile(result.GlobalProfile))
 		if e != nil {
 			return fmt.Errorf("build lint variant %s: %w", result.ID, e)
 		}
 
-		if !yield(manager.Target{Module: mdl, Scope: scopes.Static, ModuleID: m.Path, Variant: true, StrictVariant: true}) {
+		if !yield(manager.Target{Module: mdl, Scope: scopes.Static, ModuleID: m.Path, Variant: true, StrictVariant: true, GlobalProfile: result.GlobalProfile}) {
 			cancel()
 		}
 
@@ -107,6 +114,10 @@ func (s *Source) lintMatrix(ctx context.Context, base *modules.Module, list *err
 	negative := 0
 
 	for _, a := range report.Attempts {
+		if a.GlobalProfile != "" && a.Error != "" {
+			list.WithModule(m.Name).WithGlobalProfile(a.GlobalProfile).Errorf("%s: %s", a.ID, a.Error)
+		}
+
 		if strings.HasPrefix(a.ID, "negative-") {
 			negative++
 		}

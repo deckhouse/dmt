@@ -68,3 +68,45 @@ func TestMatrixWriteFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestModuleGlobalProfiles(t *testing.T) {
+	root := t.TempDir()
+
+	write := func(name, body string) {
+		file := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0700))
+		require.NoError(t, os.WriteFile(file, []byte(body), 0600))
+	}
+	for _, name := range []string{"demo", "other"} {
+		write(name+"/module.yaml", "name: "+name+"\nnamespace: demo\n")
+		write(name+"/openapi/values.yaml", "type: object\nproperties:\n  enabled: {type: boolean, default: false}\n")
+	}
+
+	write("demo/templates/item.yaml", `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ default "base" .Values.global.testName }}
+data:
+  enabled: "{{ .Values.demo.enabled | default false }}"
+`)
+	write("demo/.dmt/global-values/a.yaml", "global: {testName: first}")
+	write("demo/.dmt/global-values/b.yml", "global: {testName: second}")
+	write("other/templates/item.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: other}")
+
+	check := func(path, name string) {
+		data, err := os.ReadFile(filepath.Join(root, path, "templates/item.yaml"))
+		require.NoError(t, err)
+		require.Contains(t, string(data), "name: "+name)
+	}
+
+	require.NoError(t, Render(root, ""))
+	check("demo/rendered/default/default", "base")
+	check("demo/rendered/default/a", "first")
+	check("demo/rendered/default/b", "second")
+	check("other/rendered", "other")
+	require.NoError(t, Run(t.Context(), root, "", &renderpipeline.Options{Limit: 3}))
+	check("demo/rendered/default/default-global-a", "first")
+	check("demo/rendered/default/default-global-b", "second")
+	check("demo/rendered/default/matrix-0001-global-a", "first")
+	check("demo/rendered/default/matrix-0001-global-b", "second")
+}

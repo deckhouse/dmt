@@ -367,7 +367,7 @@ use their configured severity.
 
 **Flags:**
 - `--matrix` enables the local lint matrix.
-- `--matrix-limit N` with `--matrix` sets an explicit input budget and disables additional profiles, targeted inputs and negative checks.
+- `--matrix-limit N` with `--matrix` sets an explicit input budget and disables adaptive profiles, targeted inputs and negative checks. Module-local global profiles still run.
 - `--values-file, -f` supplies value overrides.
 - `--linter`: Run specific linter only
 - `--hide-warnings`: Hide warning-level issues
@@ -395,6 +395,40 @@ dmt lint ./my-module --values-file custom-values.yaml
 # Debug mode
 dmt lint ./my-module --log-level debug
 ```
+
+##### Module-local global profiles
+
+Add YAML files under `.dmt/global-values/` in a module to test templates against
+different cluster configurations. Both `dmt lint` and `dmt render` discover them
+automatically. Each module uses only its own files.
+
+```yaml
+# .dmt/global-values/multitenancy.yaml
+global:
+  enabledModules:
+    - multitenancy-manager
+```
+
+```yaml
+# .dmt/global-values/minimal.yaml
+global:
+  enabledModules: []
+```
+
+With these files, `dmt lint .` checks the default render and two independent
+profiles. DMT applies each profile to a fresh copy of the generated values
+after any lint overrides from `-f`. Mappings merge recursively. Lists and
+scalars replace existing values, including `[]`, `false`, `0` and `""`.
+With `--matrix`, each profile gets the module's schema combinations up to
+`--matrix-limit`. A failed profile render fails the check. Repeated findings
+list the affected profiles together.
+
+Use one YAML document per file with only a top-level `global` mapping.
+DMT reads regular `.yaml` and `.yml` files in filename order, ignoring
+subdirectories and other extensions. The filename stem must be unique,
+start with an ASCII letter or digit and contain up to 96 letters, digits,
+underscores or hyphens. The name `default` is reserved. Omit the directory
+if you have no profiles. An empty directory or invalid profile is an error.
 
 #### Lint Remote Command
 

@@ -43,6 +43,13 @@ func Run(ctx context.Context, dir, outputDir string, opts *renderpipeline.Option
 	}
 
 	err = renderpipeline.Walk(dir, root != "", func(m renderpipeline.Module) error {
+		profiles, err := renderpipeline.LoadGlobalProfiles(m.Path)
+		if err != nil {
+			return fmt.Errorf("load global profiles: %w", err)
+		}
+
+		m.GlobalProfiles = profiles
+
 		target := filepath.Join(m.Path, RenderedDirName)
 		if root != "" {
 			target = filepath.Join(root, m.Name)
@@ -56,20 +63,12 @@ func Run(ctx context.Context, dir, outputDir string, opts *renderpipeline.Option
 
 		for _, ed := range m.Editions {
 			out := target
-			if root != "" || len(m.Editions) > 1 || opts != nil {
+			if root != "" || len(m.Editions) > 1 || len(m.GlobalProfiles) > 0 || opts != nil {
 				out = filepath.Join(target, ed.Name)
 			}
 
 			if opts == nil {
-				files, err := modules.RenderModuleForValuesFile(m.Path, m.Global, ed.ValuesFile)
-				if err != nil {
-					return fmt.Errorf("edition %s: %w", ed.Name, err)
-				}
-
-				if err := writeFiles(out, files); err != nil {
-					return fmt.Errorf("write edition: %w", err)
-				}
-
+				failures = append(failures, renderProfiles(ctx, m, ed, out))
 				continue
 			}
 
@@ -86,6 +85,36 @@ func Run(ctx context.Context, dir, outputDir string, opts *renderpipeline.Option
 	}
 
 	return nil
+}
+
+func renderProfiles(ctx context.Context, m renderpipeline.Module, ed renderpipeline.Edition, out string) error {
+	mod, err := modules.PrepareRender(m.Path, m.Global, ed.ValuesFile)
+	if err != nil {
+		return fmt.Errorf("edition %s: %w", ed.Name, err)
+	}
+
+	var failures []error
+
+	for _, profile := range append([]renderpipeline.Scenario{{Name: "default"}}, m.GlobalProfiles...) {
+		dir := out
+		vals := mod.GetValues()
+
+		if len(m.GlobalProfiles) > 0 {
+			dir = filepath.Join(dir, profile.Name)
+			vals = profile.ApplyValues(vals)
+		}
+
+		files, err := mod.RenderFiles(ctx, vals, profile.Values != nil)
+		if err == nil {
+			err = writeFiles(dir, files)
+		}
+
+		if err != nil {
+			failures = append(failures, fmt.Errorf("edition %s profile %s: %w", ed.Name, profile.Name, err))
+		}
+	}
+
+	return errors.Join(failures...)
 }
 
 // Overlap filesystem writes with Helm work. A single writer preserves

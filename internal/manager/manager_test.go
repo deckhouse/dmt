@@ -300,3 +300,11 @@ func TestDedupeErrorsPreservesDistinctLines(t *testing.T) {
 	b.LineNumber = 6
 	require.Equal(t, []pkg.LinterError{a, b}, dedupeErrors([]pkg.LinterError{a, a, b, b}))
 }
+
+func TestDedupeGlobalProfiles(t *testing.T) {
+	a := pkg.LinterError{Text: "issue", GlobalProfiles: []string{"production"}}
+	b := pkg.LinterError{Text: "issue", GlobalProfiles: []string{"default"}}
+	findings := dedupeErrors([]pkg.LinterError{a, b, a})
+	require.Len(t, findings, 1)
+	require.Equal(t, []string{"default", "production"}, findings[0].GlobalProfiles)
+}

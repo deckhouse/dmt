@@ -17,6 +17,9 @@ limitations under the License.
 package pkg
 
 type LinterError struct {
+	// GlobalProfiles lists the local profiles that produced this finding.
+	GlobalProfiles []string `json:",omitempty" yaml:",omitempty"`
+
 	LinterID    string
 	ModuleID    string
 	RuleID      string

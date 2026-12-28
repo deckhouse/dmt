@@ -356,7 +356,7 @@ func loadChartFiles(ctx context.Context, dir string, skipOutput bool) ([]*common
 
 		for _, entry := range entries {
 			name := filepath.ToSlash(filepath.Join(rel, entry.Name()))
-			if skipOutput && (name == "rendered" || name == "inventory") {
+			if name == ".dmt" || skipOutput && (name == "rendered" || name == "inventory") {
 				continue
 			}
 

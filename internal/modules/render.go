@@ -170,15 +170,12 @@ func RenderModuleWithValues(modulePath string, userValues map[string]any) (map[s
 		return nil, fmt.Errorf("prepare render values: %w", err)
 	}
 
-	return renderModuleFiles(mod, renderValues)
+	return mod.RenderFiles(context.Background(), renderValues, false)
 }
 
-// RenderModuleForValuesFile renders the module at modulePath using values
-// auto-generated from its openapi schemas (config-values.yaml plus the given
-// values file, e.g. "values.yaml" or "values_ce.yaml") combined with the global
-// schema, mirroring the value generation dmt uses while linting. It returns the
-// rendered manifests keyed by chart-relative source file path.
-func RenderModuleForValuesFile(modulePath string, globalSchema *spec.Schema, valuesFile string) (map[string]string, error) {
+// PrepareRender loads the module and generates its base values once per edition
+// from the global schema and the module's OpenAPI files.
+func PrepareRender(modulePath string, globalSchema *spec.Schema, valuesFile string) (*Module, error) {
 	mod, err := newModuleFromPath(modulePath)
 	if err != nil {
 		return nil, err
@@ -189,16 +186,29 @@ func RenderModuleForValuesFile(modulePath string, globalSchema *spec.Schema, val
 		return nil, fmt.Errorf("compose values: %w", err)
 	}
 
-	return renderModuleFiles(mod, renderValues)
+	mod.values = renderValues
+
+	return mod, nil
 }
 
-// renderModuleFiles strictly renders the module through nelm and returns the
+// RenderFiles renders the module through nelm and returns the
 // manifests keyed by chart-relative source path. Multiple documents rendered from
 // one template file are joined with a "---" separator, preserving the previous
 // map[path]->manifests shape its callers expect.
-func renderModuleFiles(mod *Module, vals map[string]any) (map[string]string, error) {
-	objects, err := render.Render(context.Background(), mod.GetNamespace(), mod.GetName(), render.Options{
-		Path:             mod.GetPath(),
+func (m *Module) RenderFiles(ctx context.Context, vals map[string]any, strict bool) (map[string]string, error) {
+	objects, err := m.RenderObjects(ctx, vals, strict)
+	if err != nil {
+		return nil, err
+	}
+
+	return ManifestFiles(objects)
+}
+
+// RenderObjects renders a prepared module with a single set of values.
+func (m *Module) RenderObjects(ctx context.Context, vals map[string]any, strict bool) ([]render.Object, error) {
+	objects, err := render.Render(ctx, m.GetNamespace(), m.GetName(), render.Options{
+		Strict:           strict,
+		Path:             m.GetPath(),
 		Values:           vals,
 		ExtraAPIVersions: render.ExtraAPIVersions(),
 	})
@@ -206,7 +216,7 @@ func renderModuleFiles(mod *Module, vals map[string]any) (map[string]string, err
 		return nil, fmt.Errorf("render module: %w", err)
 	}
 
-	return ManifestFiles(objects)
+	return objects, nil
 }
 
 // ManifestFiles groups rendered objects by source template in document order.

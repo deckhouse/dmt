@@ -40,6 +40,10 @@ func GetModulePaths(modulesDir string) ([]string, error) {
 			return nil
 		}
 
+		if info.Name() == ".dmt" {
+			return filepath.SkipDir
+		}
+
 		// A module is identified by having module.yaml
 		if isExistsOnFilesystem(path, moduleYamlFilename) {
 			chartDirs = append(chartDirs, path)

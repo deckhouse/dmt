@@ -52,6 +52,11 @@ setup-hooks:
 	./scripts/setup-hooks.sh
 .PHONY: setup-hooks
 
+# Generate the GitHub mirror README from README.md
+generate:
+	bash .gitlab/scripts/github-readme.sh
+.PHONY: generate
+
 # Mock generation
 generate-mocks:
 	go generate ./pkg/module.go
