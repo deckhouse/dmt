@@ -1,0 +1,6 @@
+name: e2e-disable-confirmation
+namespace: e2e-disable-confirmation
+stage: Experimental
+descriptions:
+  en: "Storage confirmation test"
+  ru: "Проверка подтверждения отключения"

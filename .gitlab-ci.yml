@@ -130,7 +130,9 @@ dmt-verify:modules-template:
   extends: .dmt-verify
   script:
     - make build
-    - git clone --depth 1 --branch "$TEMPLATE_REF" https://github.com/deckhouse/modules-template.git .modules-template
+    # Keep this public checkout on GitHub even if the shell runner rewrites github.com/deckhouse/ to GitLab.
+    - template_url=https://github.com/deckhouse/modules-template.git
+    - git -c "url.${template_url}.insteadOf=${template_url}" clone --depth 1 --branch "$TEMPLATE_REF" "$template_url" .modules-template
     - DMT_BIN=./dmt SRC_DIR=.modules-template bash .gitlab/scripts/dmt-lint-module.sh
 
 dmt-verify:stronghold:

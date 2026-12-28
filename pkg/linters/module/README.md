@@ -16,6 +16,7 @@ The Module linter includes the following validation rules:
 | [**changelog-valid**](#changelog-valid) | Validates that `changelog.yaml` parses | ✅ Yes |
 | [**has-package-labels**](#has-package-labels) | Validates the package labels of the release image | ✅ Yes |
 | [**definition-file**](#definition-file) | Validates `module.yaml` structure, accessibility, and update sections | ✅ Yes |
+| [**disable-confirmation**](#disable-confirmation) | Requires a warning before disabling a module that renders storage resources | ✅ Yes |
 | [**oss**](#oss) | Validates open-source software attribution in `oss.yaml` | ✅ Yes |
 | [**conversions**](#conversions) | Validates OpenAPI conversion files and documentation | ✅ Yes |
 | [**helmignore**](#helmignore) | Validates `.helmignore` file presence and content | ✅ Yes |
@@ -197,6 +198,42 @@ update:
       to: "1.20"
     - from: "1.20"
       to: "1.25"
+```
+
+---
+
+### Disable confirmation
+
+By default, static linting reports one warning in `module.yaml` listing the rendered resources whose data may be lost when the module is disabled.
+
+| API group | Resource kinds |
+| --- | --- |
+| Core | `PersistentVolume`, `PersistentVolumeClaim` |
+| `objectbucket.io` | `ObjectBucket`, `ObjectBucketClaim` |
+| `storage.deckhouse.io` | `Bucket`, `S3`, `S3Bucket` |
+| `managed-services.deckhouse.io` | `Cassandra`, `Clickhouse`, `HiveMetastore`, `Kafka`, `Memcached`, `Opensearch`, `Postgres`, `PostgresDatabase`, `PostgresSnapshot`, `Rabbit`, `Starrocks`, `Valkey`, `S3`, `S3Bucket` |
+
+Set `disable.confirmation` to `true` and describe the risk in `module.yaml`. For modules requiring Deckhouse 1.77 or later, use localized messages.
+
+```yaml
+disable:
+  confirmation: true
+  messages:
+    en: "Disabling this module deletes the logs bucket. Back up the logs first."
+    ru: "При отключении модуля бакет с логами будет удалён. Сначала сохраните копию логов."
+```
+
+For modules supporting earlier Deckhouse versions, provide `disable.message` as described in [definition-file](#definition-file).
+
+If a resource can safely be deleted, exclude it by kind and name in `.dmtlint.yaml`. Other resources still require confirmation.
+
+```yaml
+linters-settings:
+  module:
+    exclude-rules:
+      disable-confirmation:
+        - kind: Postgres
+          name: scratch
 ```
 
 ---

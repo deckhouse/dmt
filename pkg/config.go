@@ -291,6 +291,7 @@ type ModuleLinterConfig struct {
 }
 type ModuleLinterRules struct {
 	DefinitionFileRule           RuleConfig
+	DisableConfirmationRule      RuleConfig
 	OSSRule                      RuleConfig
 	ConversionRule               RuleConfig
 	HelmignoreRule               RuleConfig
@@ -319,8 +320,9 @@ type HelmignoreRuleSettings struct {
 	Disable bool
 }
 type ModuleExcludeRules struct {
-	License LicenseExcludeRule
-	OSS     OSSExcludeRules
+	DisableConfirmation KindRuleExcludeList
+	License             LicenseExcludeRule
+	OSS                 OSSExcludeRules
 }
 
 type OSSExcludeRules struct {

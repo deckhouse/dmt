@@ -109,6 +109,7 @@ var staticRules = map[string]set.Set{
 	moduleLinter.ID: set.New(
 		modulerules.ConversionsRuleName,
 		modulerules.DefinitionFileRuleName,
+		modulerules.DisableConfirmationRuleName,
 		modulerules.EnabledScriptRuleName,
 		modulerules.HelmignoreRuleName,
 		modulerules.LegacyReleaseFileRuleName,

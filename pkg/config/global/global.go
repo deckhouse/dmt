@@ -140,6 +140,7 @@ type ModuleLinterConfig struct {
 
 type ModuleLinterRules struct {
 	DefinitionFileRule           RuleConfig `mapstructure:"definition-file"`
+	DisableConfirmationRule      RuleConfig `mapstructure:"disable-confirmation"`
 	OSSRule                      RuleConfig `mapstructure:"oss"`
 	ConversionRule               RuleConfig `mapstructure:"conversion"`
 	HelmignoreRule               RuleConfig `mapstructure:"helmignore"`

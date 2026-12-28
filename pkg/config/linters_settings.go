@@ -134,8 +134,9 @@ type ModuleSettings struct {
 }
 
 type ModuleExcludeRules struct {
-	License LicenseExcludeRule `mapstructure:"license"`
-	OSS     OSSExcludeRules    `mapstructure:"oss"`
+	DisableConfirmation KindRuleExcludeList `mapstructure:"disable-confirmation"`
+	License             LicenseExcludeRule  `mapstructure:"license"`
+	OSS                 OSSExcludeRules     `mapstructure:"oss"`
 }
 
 type OSSExcludeRules struct {

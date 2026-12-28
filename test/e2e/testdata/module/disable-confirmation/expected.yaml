@@ -1,0 +1,11 @@
+description: An excluded database leaves the S3 bucket subject to disable confirmation.
+module: module
+expect:
+  - linter: module
+    rule: disable-confirmation
+    level: warn
+    textContains: ObjectBucketClaim/logs
+expectAbsent:
+  - linter: module
+    rule: disable-confirmation
+    textContains: Postgres/scratch

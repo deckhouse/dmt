@@ -69,6 +69,7 @@ func (l *Module) rules() []pkg.Rule {
 
 	return []pkg.Rule{
 		rules.NewDefinitionFileRule(cfg.DefinitionFileRuleSettings.Disable, m, level(cfg.Rules.DefinitionFileRule)),
+		rules.NewDisableConfirmationRule(cfg.ExcludeRules.DisableConfirmation.Get(), m, level(cfg.Rules.DisableConfirmationRule)),
 		rules.NewOSSRule(cfg.OSSRuleSettings.Disable, cfg.ExcludeRules.OSS.VersionNotSemver, m, level(cfg.Rules.OSSRule)),
 		rules.NewConversionsRule(cfg.ConversionsRuleSettings.Disable, m, level(cfg.Rules.ConversionRule)),
 		rules.NewHelmignoreRule(cfg.HelmignoreRuleSettings.Disable, m, level(cfg.Rules.HelmignoreRule)),

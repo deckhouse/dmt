@@ -1,0 +1,9 @@
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: logs
+---
+apiVersion: managed-services.deckhouse.io/v1alpha1
+kind: Postgres
+metadata:
+  name: scratch

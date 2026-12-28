@@ -102,6 +102,7 @@ go test ./test/e2e/ -run 'TestE2E/<linter>/<your-case>' -v
 | `module/missing-metadata` | module linter (definition-file, helmignore) + documentation linter (readme) |
 | `module/disable-message-on-supported-version` | module linter `definition-file` (error: `disable.message` on a module pinned to `>= 1.77` must be removed, use `disable.messages`) |
 | `module/disable-messages-invalid` | module linter `definition-file` (errors: `disable.messages` without a `disable.message` fallback on `< 1.77`, and missing `ru`/`en`) |
+| `module/disable-confirmation` | Requires a warning for an S3 bucket while excluding a specific Postgres instance |
 | `module/disable-message-fallback` | module linter `definition-file` (warning: `disable.message` + `disable.messages` on a module still allowing `< 1.77` — drop the fallback on `>= 1.77`) |
 | `no-cyrillic/in-template` | no-cyrillic linter (Cyrillic characters in a yaml file) |
 | `no-cyrillic/skip-russian-files` | no-cyrillic linter skips Russian localized files (`*.ru.yml`, `*.ru.yaml`, `*.ru.json`, `doc-ru-*.yml`) while still reporting a regular Cyrillic template |

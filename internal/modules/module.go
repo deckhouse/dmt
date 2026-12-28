@@ -442,6 +442,7 @@ func mapModuleRules(linterSettings *pkg.LintersSettings, configSettings *config.
 	fallbackImpact := configSettings.Module.Impact
 
 	rules.DefinitionFileRule.SetLevel(globalRules.DefinitionFileRule.Impact, fallbackImpact)
+	rules.DisableConfirmationRule.SetLevel(globalRules.DisableConfirmationRule.Impact, pkg.Warn.String())
 	rules.OSSRule.SetLevel(globalRules.OSSRule.Impact, fallbackImpact)
 	rules.ConversionRule.SetLevel(globalRules.ConversionRule.Impact, fallbackImpact)
 	rules.HelmignoreRule.SetLevel(globalRules.HelmignoreRule.Impact, fallbackImpact)
@@ -683,6 +684,7 @@ func mapModuleExclusionsAndSettings(linterSettings *pkg.LintersSettings, configS
 	// Exclusion rules
 	excludes := &linterSettings.Module.ExcludeRules
 	configExcludes := &configSettings.Module.ExcludeRules
+	excludes.DisableConfirmation = configExcludes.DisableConfirmation.Get()
 	excludes.License.Files = pkg.StringRuleExcludeList(configExcludes.License.Files)
 	excludes.License.Directories = pkg.DirectoryRuleExcludeList(configExcludes.License.Directories)
 	excludes.OSS.VersionNotSemver = configExcludes.OSS.VersionNotSemver.Get()

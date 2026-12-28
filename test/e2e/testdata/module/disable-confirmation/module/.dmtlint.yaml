@@ -1,0 +1,6 @@
+linters-settings:
+  module:
+    exclude-rules:
+      disable-confirmation:
+        - kind: Postgres
+          name: scratch
