@@ -19,6 +19,8 @@ package manager
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -157,13 +159,15 @@ func TestRunReportsTheSourceError(t *testing.T) {
 // `dmt lint remote --linter=<name>` reported a module clean without having checked it.
 // Both paths go through this function now, so one test covers both.
 //
-// The bundle scope over an empty directory is the fixture: none of the files that scope
-// looks for are there, so both of its linters report — module via has-changelog,
-// documentation via readme. The unfiltered case is what makes the filtered one mean
-// something; without it the filter would look correct even if nothing reported at all.
+// The bundle triggers both linters. The empty .helmignore leaves module.yaml
+// uncovered, and the missing docs/README.md triggers the documentation linter.
 func TestLintModuleHonoursTheLinterFilter(t *testing.T) {
 	cfg, err := config.NewDefaultRootConfig(t.TempDir())
 	require.NoError(t, err)
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".helmignore"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "module.yaml"), []byte("name: test-module\n"), 0o600))
 
 	// lint returns the linters that reported, which is the only thing the filter changes.
 	lint := func(t *testing.T, linterName string) []string {
@@ -174,7 +178,7 @@ func TestLintModuleHonoursTheLinterFilter(t *testing.T) {
 
 		t.Cleanup(func() { flags.LinterName = "" })
 
-		m := modules.NewRemoteModule(t.TempDir(), "test-module", scopes.Bundle.Settings(cfg))
+		m := modules.NewRemoteModule(root, "test-module", scopes.Bundle.Settings(cfg))
 
 		errorList := errors.NewLintRuleErrorsList()
 		lintModule(t.Context(), scopes.Bundle, m, errorList)

@@ -35,32 +35,15 @@ The Module linter includes the following validation rules:
 
 ### Has-changelog
 
-Validates that a published image carries a `changelog.yaml` and that it is not empty.
+Runs only in the `release` scope. Warns if `changelog.yaml` is missing from the root of the release image or is empty. [changelog-valid](#changelog-valid) checks the YAML syntax.
 
-**Purpose:** the changelog is what a release is described by. An image that ships without one publishes a release with nothing to show for it, and the gap is invisible until someone reads the release page.
-
-**Checks:**
-
-- ✅ `changelog.yaml` exists in the package root
-- ✅ It is not zero bytes
-
-**Scope:** `release` and `bundle` — the published images are where a changelog has to be, and the source tree is not checked for one. Whether it parses is checked by [changelog-valid](#changelog-valid), which runs in the same two scopes.
-
-This is the only rule in either scope that reports a missing file at all, which is why it covers both the absent and the empty case.
-
-A module built into the Deckhouse monorepo needs no exemption here: it publishes no images of its own — it rides the platform release, and its changes are described by the repo-level `CHANGELOG/` — so neither scope ever runs over it.
+Modules built into the Deckhouse monorepo use the repository-level `CHANGELOG/` and publish no separate release image.
 
 ---
 
 ### Changelog-valid
 
-Validates the `changelog.yaml` a published image ships.
-
-**Purpose:** Deckhouse reads this file to render the release notes for a version. A file it cannot parse means the release lands with no notes at all, and nothing upstream of the registry catches it.
-
-**Scope:** `release` and `bundle` — both published images carry `changelog.yaml`.
-
-A missing `changelog.yaml` is not this rule's finding: [has-changelog](#has-changelog) owns both presence and emptiness, and this rule stays quiet when the file is absent — the same split [definition-file](#definition-file) and [package-yaml](#package-yaml) follow.
+Runs only in the `release` scope. Warns if Deckhouse cannot parse `changelog.yaml` as YAML to render the release notes. If the file is missing, only [has-changelog](#has-changelog) reports it.
 
 ---
 

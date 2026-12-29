@@ -27,17 +27,12 @@ import (
 	modulerules "github.com/deckhouse/dmt/pkg/linters/module/rules"
 )
 
-// bundleRules is the rule membership of the bundle scope: the bundle image
-// (<repo>:<tag>) holds the packaged module — chart, templates, docs and digests —
-// What it deliberately does not ask for is anything under the templates or container
-// linters. A bundle carries rendered-looking directories but the module behind this
-// scope comes from modules.NewRemoteModule, whose object store is nil; those linters
-// would work off a chart that was never loaded.
+// bundleRules checks the packaged module in <repo>:<tag>. The release scope
+// checks the changelog. Template and container linters require a loaded chart
+// and an object store, which modules.NewRemoteModule does not provide.
 var bundleRules = map[string]set.Set{
 	moduleLinter.ID: set.New(
 		modulerules.HelmignoreCoverageRuleName,
-		modulerules.HasChangelogRuleName,
-		modulerules.ChangelogValidRuleName,
 	),
 	docs.ID: set.New(
 		docsrules.ReadmeRuleName,

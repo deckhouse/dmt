@@ -70,6 +70,14 @@ func TestTablesCoverExactlyTheirLinters(t *testing.T) {
 	}
 }
 
+func TestChangelogRulesAreReleaseOnly(t *testing.T) {
+	for _, rule := range []string{"has-changelog", "changelog-valid"} {
+		assert.Contains(t, releaseRules["module"], rule)
+		assert.NotContains(t, bundleRules["module"], rule)
+		assert.NotContains(t, staticRules["module"], rule)
+	}
+}
+
 // TestRemoteScopesRunOverAnUnpackedImage is the guard for the invariant the release
 // and bundle tables carry: their module comes from modules.NewRemoteModule, which
 // loads no chart and renders nothing, so a rule reaching for GetChart, GetObjectStore
@@ -92,11 +100,8 @@ func TestRemoteScopesRunOverAnUnpackedImage(t *testing.T) {
 		{scope: Release},
 		{
 			scope: Bundle,
-			// The root of a real published bundle: the intersection of eight published CE
-			// bundles, which is not what a source tree holds — version.json ships in the
-			// sibling release image, and the ignore file a package carries is .helmignore.
-			// Deriving this from bundleRules would test nothing.
-			files: []string{".helmignore", "Chart.yaml", "changelog.yaml", "images_digests.json", "module.yaml"},
+			// The sibling release image supplies version.json and changelog.yaml.
+			files: []string{".helmignore", "Chart.yaml", "images_digests.json", "module.yaml"},
 			dirs:  []string{"charts", "docs", "openapi", "templates"},
 		},
 		// The bundle scope still errors on an empty root, through the readme rule.
