@@ -18,6 +18,7 @@ package rules
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -30,6 +31,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
+	settings "github.com/deckhouse/dmt/internal/conversion"
 	"github.com/deckhouse/dmt/pkg"
 	"github.com/deckhouse/dmt/pkg/errors"
 )
@@ -68,8 +70,9 @@ const (
 var regexVersionFile = regexp.MustCompile(`^v([1-9]\d{0,2})\.ya?ml$`)
 
 type conversion struct {
-	Version     *int         `json:"version,omitempty"`
-	Description *description `json:"description,omitempty"`
+	Conversions json.RawMessage `json:"conversions"`
+	Version     *int            `json:"version,omitempty"`
+	Description *description    `json:"description,omitempty"`
 }
 
 type description struct {
@@ -223,6 +226,10 @@ func parseConversion(path string) (*conversion, error) {
 
 func conversionCheck(conv *conversion, path string, errorList *errors.LintRuleErrorsList) {
 	descriptionCheck(conv, path, errorList)
+
+	if _, err := settings.ParseStep(conv.Conversions); err != nil {
+		errorList.WithFilePath(path).Errorf("Invalid conversions in %q: %s", filepath.Base(path), err)
+	}
 
 	if conv.Version == nil {
 		errorList.WithFilePath(path).

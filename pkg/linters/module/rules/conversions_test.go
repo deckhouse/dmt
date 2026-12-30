@@ -251,3 +251,32 @@ description:
 		})
 	}
 }
+
+func TestDirectionalConversionsRule(t *testing.T) {
+	module := t.TempDir()
+	dir := filepath.Join(module, conversionsFolder)
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(module, configValuesFile), []byte("x-config-version: 2"), 0644))
+
+	for _, tc := range []struct{ rules, want string }{
+		{"{up: [.], down: [.]}", ""},
+		{"{up: [.], down: []}", "must both be non-empty"},
+		{"{up: [.], down: ['.a =']}", "parse down conversion"},
+	} {
+		t.Run(tc.rules, func(t *testing.T) {
+			data := "version: 2\ndescription: {en: v2, ru: v2}\nconversions: " + tc.rules
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "v2.yaml"), []byte(data), 0644))
+
+			errs := errors.NewLintRuleErrorsList()
+			NewConversionsRule(false, moduleAt(t, module), errs).Check(t.Context())
+
+			if tc.want == "" {
+				assert.Empty(t, errs.GetErrors())
+				return
+			}
+
+			require.Len(t, errs.GetErrors(), 1)
+			assert.Contains(t, errs.GetErrors()[0].Text, tc.want)
+		})
+	}
+}

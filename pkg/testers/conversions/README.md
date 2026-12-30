@@ -30,6 +30,30 @@ openapi/
 
 ## Conversion File
 
+Use consecutive versions starting at 2 in files named `v<N>.yaml` or `v<N>.yml`.
+For Module v2 and Application, each step can define both directions.
+In `v2.yaml`, `up` converts v1 to v2 and `down` converts v2 to v1.
+Both lists must contain at least one jq expression. Use `'.'` to leave settings unchanged.
+Expressions run in the order listed.
+
+```yaml
+# openapi/conversions/v2.yaml
+version: 2
+conversions:
+  up:
+    - .replicas = .count
+    - del(.count)
+  down:
+    - .count = .replicas
+    - del(.replicas)
+description:
+  en: Rename count to replicas.
+  ru: Переименовать count в replicas.
+```
+
+A downgrade from v3 to v1 runs v3's `down` followed by v2's `down`.
+A legacy list supports upgrades only. A downgrade fails if it crosses such a step.
+
 ```yaml
 # openapi/conversions/v2.yaml
 version: 2
@@ -42,19 +66,21 @@ description:
 
 ## Testcases File
 
-Each testcase declares the source and target versions, the input `settings`, and the `expected` result after conversion.
+Each testcase declares the source and target versions, the input `settings`, and the `expected` result after conversion. Set `expectedVersion: 0` to target the latest version. The following cases test both directions of the rename above.
 
 ```yaml
 # openapi/conversions/testcases.yaml
 testcases:
-  - name: "should delete auth.password on 1 to 2"
+  - name: rename count to replicas
     currentVersion: 1
     expectedVersion: 2
-    settings: |
-      auth:
-        password: secret
-    expected: |
-      auth: {}
+    settings: 'count: 2'
+    expected: 'replicas: 2'
+  - name: restore count
+    currentVersion: 2
+    expectedVersion: 1
+    settings: 'replicas: 2'
+    expected: 'count: 2'
 ```
 
 A module without `testcases.yaml` still has its conversion files and version validated.

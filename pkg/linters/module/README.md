@@ -313,12 +313,12 @@ With this configuration, the semver-compatibility warning will be skipped for th
 
 ### Conversions
 
-Validates OpenAPI conversion files for configuration version upgrades.
+Validates OpenAPI conversion files for configuration upgrades and downgrades.
 
-**Purpose:** Ensures smooth configuration migrations when module configurations change between versions. Each conversion must have clear, human-readable descriptions in multiple languages so users understand what changes are being applied during upgrades.
+**Purpose:** Ensures smooth configuration migrations when module configurations change between versions. See the [conversion examples](../../testers/conversions/README.md#conversion-file) for both supported formats.
 
 **Checks:**
-- ✅ Conversion files in `openapi/conversions/` are valid
+- ✅ Conversion files in `openapi/conversions/` contain a non-empty jq list or two non-empty lists under `up` and `down`
 - ✅ Version files follow naming convention: `v2.yaml`, `v3.yaml`, etc. (starting from v2)
 - ✅ Each conversion has human-readable descriptions (English and Russian)
 - ✅ Version numbers are sequential (starting from 2)
@@ -339,9 +339,12 @@ openapi/
 ```yaml
 # openapi/conversions/v2.yaml
 version: 2
+conversions:
+  up: [.replicas = .count, del(.count)]
+  down: [.count = .replicas, del(.replicas)]
 description:
-  en: "Migrated legacy settings to new configuration structure"
-  ru: "Перенесены устаревшие настройки в новую структуру конфигурации"
+  en: Rename count to replicas.
+  ru: Переименовать count в replicas.
 ```
 
 ---

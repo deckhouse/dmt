@@ -17,90 +17,127 @@ limitations under the License.
 package convert
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"regexp"
 
-	"github.com/google/go-cmp/cmp"
 	"github.com/itchyny/gojq"
 	"sigs.k8s.io/yaml"
+
+	"github.com/deckhouse/dmt/internal/conversion"
 )
 
-type conversionFile struct {
-	Version     int
-	Conversions []string
-}
+var versionFile = regexp.MustCompile(`^v[0-9]+\.ya?ml$`)
 
 type Converter struct {
 	latestVersion int
-	conversions   map[int]string
+	conversions   map[int]conversion.Step
 }
 
 func NewConverter(path string) (*Converter, error) {
-	c := &Converter{
-		conversions:   make(map[int]string),
-		latestVersion: 1,
-	}
-
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		return nil, fmt.Errorf("read conversions dir: %w", err)
 	}
 
+	c := &Converter{conversions: make(map[int]conversion.Step), latestVersion: 1}
+
 	for _, entry := range entries {
-		if entry.IsDir() || !isConversionFile(entry.Name()) {
+		if entry.IsDir() || !versionFile.MatchString(entry.Name()) {
 			continue
 		}
 
-		conv, err := parseConversionFile(filepath.Join(path, entry.Name()))
+		data, err := os.ReadFile(filepath.Join(path, entry.Name()))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read file: %w", err)
 		}
 
-		if conv.Version > c.latestVersion {
-			c.latestVersion = conv.Version
+		var file struct {
+			Version     int
+			Conversions json.RawMessage
+		}
+		if err := yaml.Unmarshal(data, &file); err != nil {
+			return nil, fmt.Errorf("unmarshal %s: %w", entry.Name(), err)
 		}
 
-		c.conversions[conv.Version] = strings.Join(conv.Conversions, " | ")
+		if file.Version < 2 {
+			return nil, fmt.Errorf("invalid conversion version %d in %s: must be >= 2", file.Version, entry.Name())
+		}
+
+		if _, ok := c.conversions[file.Version]; ok {
+			return nil, fmt.Errorf("duplicate conversion version %d", file.Version)
+		}
+
+		step, err := conversion.ParseStep(file.Conversions)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", entry.Name(), err)
+		}
+
+		c.conversions[file.Version] = step
+		c.latestVersion = max(c.latestVersion, file.Version)
+	}
+
+	for v := 2; v <= c.latestVersion; v++ {
+		if _, ok := c.conversions[v]; !ok {
+			return nil, fmt.Errorf("conversion version %d is missing", v)
+		}
 	}
 
 	return c, nil
 }
 
+func (c *Converter) LatestVersion() int {
+	return c.latestVersion
+}
+
 func (c *Converter) ConvertTo(currentVersion, targetVersion int, settings map[string]any) (map[string]any, error) {
-	if currentVersion >= c.latestVersion || settings == nil {
-		return settings, nil
+	if targetVersion == 0 {
+		targetVersion = c.latestVersion
 	}
 
-	for currentVersion++; currentVersion <= targetVersion; currentVersion++ {
-		result, err := c.applyConversion(currentVersion, settings)
-		if err != nil {
-			return nil, err
+	if currentVersion < 1 || currentVersion > c.latestVersion || targetVersion < 1 || targetVersion > c.latestVersion {
+		return nil, fmt.Errorf("unsupported settings conversion %d -> %d (latest %d)", currentVersion, targetVersion, c.latestVersion)
+	}
+
+	if settings == nil && currentVersion != targetVersion {
+		settings = make(map[string]any)
+	}
+
+	for currentVersion != targetVersion {
+		next := currentVersion + 1
+
+		var query *gojq.Query
+		if currentVersion < targetVersion {
+			query = c.conversions[next].Up
+		} else {
+			next = currentVersion - 1
+
+			query = c.conversions[currentVersion].Down
+			if query == nil {
+				return nil, fmt.Errorf("missing down conversion from version %d to %d", currentVersion, next)
+			}
 		}
 
-		settings = result
+		result, err := applyConversion(query, settings)
+		if err != nil {
+			return nil, fmt.Errorf("convert settings %d -> %d: %w", currentVersion, next, err)
+		}
+
+		settings, currentVersion = result, next
 	}
 
 	return settings, nil
 }
 
-func (c *Converter) applyConversion(version int, settings map[string]any) (map[string]any, error) {
-	rule, ok := c.conversions[version]
-	if !ok {
-		return nil, fmt.Errorf("conversion for version %d not found", version)
-	}
-
-	query, err := gojq.Parse(rule)
-	if err != nil {
-		return nil, fmt.Errorf("parse jq query: %w", err)
-	}
-
+func applyConversion(query *gojq.Query, settings map[string]any) (map[string]any, error) {
 	iter := query.Run(settings)
 
 	result, ok := iter.Next()
-	if !ok {
+	if !ok || result == nil {
 		return nil, nil
 	}
 
@@ -116,33 +153,14 @@ func (c *Converter) applyConversion(version int, settings map[string]any) (map[s
 	return filtered, nil
 }
 
-// ValidateConversions validates all conversion files in the given directory
-// and returns the latest version found. Returns an error if any file is invalid
-// (e.g., missing or empty conversions array, invalid version).
+// ValidateConversions checks the entire chain without running testcases.
 func ValidateConversions(convFolder string) (int, error) {
-	entries, err := os.ReadDir(convFolder)
+	c, err := NewConverter(convFolder)
 	if err != nil {
-		return 0, fmt.Errorf("read conversions dir: %w", err)
+		return 0, err
 	}
 
-	latest := 0
-
-	for _, entry := range entries {
-		if entry.IsDir() || !isConversionFile(entry.Name()) {
-			continue
-		}
-
-		conv, err := parseConversionFile(filepath.Join(convFolder, entry.Name()))
-		if err != nil {
-			return 0, err
-		}
-
-		if conv.Version > latest {
-			latest = conv.Version
-		}
-	}
-
-	return latest, nil
+	return c.LatestVersion(), nil
 }
 
 func ParseYAML(data string) (map[string]any, error) {
@@ -168,31 +186,13 @@ func FormatYAML(data map[string]any) string {
 }
 
 func MapsEqual(a, b map[string]any) bool {
-	return cmp.Equal(a, b)
-}
-
-func parseConversionFile(path string) (conversionFile, error) {
-	data, err := os.ReadFile(path)
+	// jq can produce integers where YAML unmarshals the same number as float64.
+	left, err := json.Marshal(a)
 	if err != nil {
-		return conversionFile{}, fmt.Errorf("read file: %w", err)
+		return false
 	}
 
-	var conv conversionFile
-	if err := yaml.Unmarshal(data, &conv); err != nil {
-		return conversionFile{}, fmt.Errorf("unmarshal: %w", err)
-	}
+	right, err := json.Marshal(b)
 
-	if conv.Version < 1 {
-		return conversionFile{}, fmt.Errorf("invalid conversion version %d in %s: must be >= 1", conv.Version, path)
-	}
-
-	if len(conv.Conversions) == 0 {
-		return conversionFile{}, fmt.Errorf("empty conversions array in %s", path)
-	}
-
-	return conv, nil
-}
-
-func isConversionFile(name string) bool {
-	return filepath.Ext(name) == ".yaml" && name != "testcases.yaml"
+	return err == nil && bytes.Equal(left, right)
 }

@@ -452,3 +452,47 @@ description:
 
 	assert.True(t, foundMismatch, "expected error with TestName 'incorrect expected output'")
 }
+
+func TestConversionsTester_Bidirectional(t *testing.T) {
+	module := t.TempDir()
+	dir := filepath.Join(module, conversionsFolder)
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(module, configValuesFile), []byte("x-config-version: 3"), 0644))
+
+	for name, content := range map[string]string{
+		"v2.yaml": `version: 2
+conversions:
+  up: [.replicas = .count, del(.count)]
+  down: [.count = .replicas, del(.replicas)]
+`,
+		"v3.yml": `version: 3
+conversions:
+  up: [.scale = .replicas, del(.replicas)]
+  down: [.replicas = .scale, del(.scale)]
+`,
+		"notes.yaml": "ignored",
+		"testcases.yaml": `testcases:
+  - name: upgrade to latest
+    currentVersion: 1
+    expectedVersion: 0
+    settings: 'count: 2'
+    expected: 'scale: 2'
+  - name: downgrade one version
+    currentVersion: 3
+    expectedVersion: 2
+    settings: 'scale: 2'
+    expected: 'replicas: 2'
+  - name: downgrade to first
+    currentVersion: 3
+    expectedVersion: 1
+    settings: 'scale: 2'
+    expected: 'count: 2'
+`,
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0644))
+	}
+
+	errs := pkgerrors.NewTestErrorsList()
+	require.True(t, New(errs).Run(module))
+	assert.Empty(t, errs.GetErrors())
+}

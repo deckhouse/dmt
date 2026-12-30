@@ -73,13 +73,14 @@ func (t *Tester) Run(modulePath string) bool {
 		return false
 	}
 
-	latestVersion, err := t.parseConversions(convFolder)
+	converter, err := convert.NewConverter(convFolder)
 	if err != nil {
-		errorList.Errorf("%s", err.Error())
+		errorList.Errorf("validate conversions in %q: %s", convFolder, err)
 		return true
 	}
 
-	if configVersion > 0 && latestVersion > 0 && configVersion != latestVersion {
+	latestVersion := converter.LatestVersion()
+	if configVersion > 0 && configVersion != latestVersion {
 		errorList.WithTestName("config values version mismatch").
 			AddTestResult("x-config-version with latest conversion version mismatch",
 				strconv.Itoa(latestVersion),
@@ -88,7 +89,7 @@ func (t *Tester) Run(modulePath string) bool {
 		return true
 	}
 
-	return t.runConversions(convFolder, errorList)
+	return t.runConversions(convFolder, converter, errorList)
 }
 
 // checkConversions verifies that the module has a conversions folder and a valid config version.
@@ -120,20 +121,9 @@ func (t *Tester) checkConversions(modulePath string, errorList *pkgerrors.TestEr
 	return convFolder, configVersion, true
 }
 
-// parseConversions validates all conversion files and returns the latest version found.
-// Returns an error if any conversion file is invalid (e.g., missing conversions array).
-func (t *Tester) parseConversions(convFolder string) (int, error) {
-	version, err := convert.ValidateConversions(convFolder)
-	if err != nil {
-		return version, fmt.Errorf("validate conversions in %q: %w", convFolder, err)
-	}
-
-	return version, nil
-}
-
 // runConversions executes testcases against the converter and records results into ErrorList.
 // Returns true if testcases were found (tester is applicable), false if no testcases file exists.
-func (t *Tester) runConversions(convFolder string, errorList *pkgerrors.TestErrorsList) bool {
+func (t *Tester) runConversions(convFolder string, converter *convert.Converter, errorList *pkgerrors.TestErrorsList) bool {
 	testcasesPath := filepath.Join(convFolder, "testcases.yaml")
 
 	_, err := os.Stat(testcasesPath)
@@ -147,12 +137,6 @@ func (t *Tester) runConversions(convFolder string, errorList *pkgerrors.TestErro
 	}
 
 	testcases, err := parseTestcases(testcasesPath)
-	if err != nil {
-		errorList.Errorf("%s", err.Error())
-		return true
-	}
-
-	converter, err := convert.NewConverter(convFolder)
 	if err != nil {
 		errorList.Errorf("%s", err.Error())
 		return true
